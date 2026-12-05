@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The CI conductor action pin and the @vaultcompass/conductor devDependency move to 0.19.1, and the vault-guard devDependency moves to 1.13.5 where the repository carries one. conductor 0.19.1 installs vault-guard 1.13.5 by default.
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.13.5. The conductor, dep-guard and intent-guard pins are unchanged.
 
+### Security
+
+- Dependency overrides: cross-spawn moves to 7.1.2 (GHSA-ghv9-86vm-4v8m critical, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f high: command injection on Windows when a batch file is spawned) and minimatch to 11.0.10 (GHSA-cf2h-pxjq-68xw high, two moderate). cross-spawn reaches @vaultcompass/vault-guard-mcp at runtime through @modelcontextprotocol/sdk; minimatch is development-only. glob is left where it is: its three moderate advisories are in development-only paths under jest, and the fix crosses majors.
+
 ## [1.13.5] - 2026-11-16
 
 A patch release with one security fix: a tracked file whose path starts with
