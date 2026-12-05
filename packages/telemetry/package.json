@@ -30,7 +30,7 @@
     "@vaultcompass/vault-guard-core": "workspace:*"
   },
   "optionalDependencies": {
-    "better-sqlite3": "^13.0.2"
+    "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
