@@ -46,6 +46,6 @@
     "typescript": "^5.0.0"
   },
   "dependencies": {
-    "ignore": "^7.0.14"
+    "ignore": "^7.0.17"
   }
 }
