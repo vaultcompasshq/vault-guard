@@ -412,11 +412,20 @@ describe('isLowVariety counts code points, as a Set of the string does', () => {
 
 describe('the second path stays cheap where 1.13.4 declined at once', () => {
   const code = 'const value = computeSomething(first, second) + other.property.access(third); // trailing comment\n';
+  // CPU time per call, repeated until at least 50 ms have been counted. On
+  // Windows process.cpuUsage() advances in ticks of about 15.6 ms, so a single
+  // fast call can read as 0 and turn the ratio below into Infinity.
   function cpuMs(fn: () => void): number {
     const t0 = process.cpuUsage();
-    fn();
-    const u = process.cpuUsage(t0);
-    return (u.user + u.system) / 1000;
+    let calls = 0;
+    let ms = 0;
+    do {
+      fn();
+      calls++;
+      const u = process.cpuUsage(t0);
+      ms = (u.user + u.system) / 1000;
+    } while (ms < 50);
+    return ms / calls;
   }
   function ratio(text: string): number {
     const offsets: number[] = [];
