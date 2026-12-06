@@ -28,6 +28,7 @@ Windows advisory. Two declines have a cost, stated under Fixed.
 
 - The CI conductor action pin and the @vaultcompass/conductor devDependency move to 0.19.1, and the vault-guard devDependency moves to 1.13.5 where the repository carries one. conductor 0.19.1 installs vault-guard 1.13.5 by default.
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.13.5. The conductor, dep-guard and intent-guard pins are unchanged.
+- The @vaultcompass/vault-guard package declares its license (MIT) in package.json, so npm shows it. The repository and the other packages were already MIT.
 
 ### Security
 
