@@ -1989,12 +1989,16 @@ and deduplicate matches; no output carries it. The raw matched text rides
 on the match under a symbol, inside a holder that JSON and `util.inspect`
 do not show. The `vg-fp-v2` form is computed only by the baseline reader
 and the baseline writer's report, in-process, for one minor release of
-compatibility, and is never written.
+compatibility, and is never written. Each run (`ContentKeyRun`) owns its
+memo and derives at most `CONTENT_KEY_DERIVATION_CAP` keys; a finding past
+it publishes no content key at all (only the positional one), never a
+faster form, and the run raises `fingerprint.cap_exceeded`.
 
 **Enforced by:** `packages/core/src/__tests__/value-digest.test.ts`
 (`is the scrypt of the value under the fixed, versioned, public salt`,
 `is stable within the process and is not the SHA-256 of the value`,
-`a v2 entry suppresses the finding and is counted as legacy`);
+`a v2 entry suppresses the finding and is counted as legacy`, `past the cap
+a finding gets no content key, is still reported, and the output says so`);
 `scan-output.test.ts` (`adds the content fingerprint as vault-guard/v3 and
 in JSON, keyed on the content root`, which also checks that neither format
 contains the raw value or the in-process digest); `value-bearing.test.ts`.

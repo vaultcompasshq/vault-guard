@@ -730,8 +730,14 @@ r = 8, p = 1), salted with a fixed public tag, the path and the rule, so the sam
 finding gets the same key on every machine. It is deliberately slow: someone
 holding a key (from a committed baseline or a public SARIF upload) who tries to
 guess a low-entropy value such as a database password pays a memory-hard
-derivation per guess and per finding, where the `vg-fp-v2` key of 1.13.x and
-earlier cost one SHA-256. It still cannot protect a value from a short guess
+derivation per guess and per (path, rule) pair, where the `vg-fp-v2` key of
+1.13.x and earlier cost one SHA-256. The salt has no repository component (a
+shallow CI checkout could not compute one that a laptop agrees with), so a
+dictionary precomputed for a common pair is reusable across repositories. A run
+derives at most 10,000 content keys; findings past that are still reported and
+still block, publish only their positional fingerprint, and the run raises a
+`fingerprint.cap_exceeded` warning. Keys already published in the `vg-fp-v2`
+form stay guessable: rotate any low-entropy secret that was flagged. It still cannot protect a value from a short guess
 list, and the plaintext already sits in the same repository and its history, so
 the added exposure is an entry that outlives a history rewrite; `--write`
 regenerates the file and drops stale entries. See
