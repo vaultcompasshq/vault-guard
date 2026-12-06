@@ -35,6 +35,7 @@ export type DiagnosticCode =
   | 'git.warning'
   | 'baseline.invalid'
   | 'baseline.outdated'
+  | 'fingerprint.cap_exceeded'
   | 'suppression.inline'
   | 'encoding.unsupported'
   | 'symlink.not_followed';

@@ -28,9 +28,12 @@ export const CONTENT_FINGERPRINT_TAG = 'vg-fp-v3';
 /**
  * scrypt cost for the published content fingerprint: N = 2^12, r = 8, p = 1,
  * so 4 MiB of memory per derivation (128 * N * r bytes). An offline guesser
- * pays one such derivation per guess per finding (the salt carries the path
- * and the rule, so no work is shared between findings or repositories),
- * against two SHA-256 compressions for the `vg-fp-v2` form: several orders of
+ * pays one such derivation per guess per (path, rule) pair: the salt carries
+ * the path and the rule, so a guess list is re-run for each distinct pair,
+ * but it carries nothing per repository, so a dictionary precomputed for a
+ * common pair is reusable across repositories (see
+ * {@link contentFingerprintV3} for why). That is against two SHA-256
+ * compressions for the `vg-fp-v2` form: several orders of
  * magnitude per guess, and memory-hard, which blunts GPU and ASIC rigs.
  *
  * Chosen below the classic interactive-login N = 2^14 on purpose: a scan pays
@@ -102,71 +105,145 @@ export function valueFields(raw: string): { valueDigest: string; [MATCH_VALUE]: 
   return { valueDigest: processValueDigest(raw), [MATCH_VALUE]: new MatchValue(raw) };
 }
 
-/** Bound on the memo below, so a long-lived process (the MCP server) does not grow without limit. */
-const MEMO_LIMIT = 50_000;
-/** Keyed on the in-process HMAC of the value, never on the value. */
-const memo = new Map<string, string>();
+/**
+ * Most scrypt derivations one run performs. Past it, a value-bearing finding
+ * is still reported and still blocks, but it publishes no content
+ * fingerprint: its only published key is the positional one (`fingerprint`,
+ * SARIF `vault-guard/v1`), which has no value component, and a run
+ * diagnostic says how many findings that was. Nothing fast-hashed is ever
+ * published in its place.
+ *
+ * 10,000 because the cost is set by the content being scanned, and a pull
+ * request from a fork chooses that content: a 32 MiB file of distinct tokens
+ * holds about 270,000 findings. At the measured 10 to 50 ms per derivation,
+ * four at a time, 10,000 bounds the added time to roughly half a minute to
+ * two minutes, while a repository with more distinct value-bearing findings
+ * than that is a data dump, not a set of secrets anyone baselines one by one.
+ */
+export const CONTENT_KEY_DERIVATION_CAP = 10_000;
+
 /** Twice the 128 * N * r * p bytes scrypt needs, so Node's own limit never refuses it. */
 const MAXMEM = 2 * 128 * CONTENT_FINGERPRINT_SCRYPT.N * CONTENT_FINGERPRINT_SCRYPT.r * CONTENT_FINGERPRINT_SCRYPT.p;
 
-const memoKey = (relPath: string, rule: string, raw: string): string =>
-  `${relPath}\0${rule}\0${processValueDigest(raw)}`;
 const saltFor = (relPath: string, rule: string): string => `${CONTENT_FINGERPRINT_TAG}\0${relPath}\0${rule}`;
-function remember(k: string, v: string): void {
-  if (memo.size >= MEMO_LIMIT) memo.clear();
-  memo.set(k, v);
+
+function deriveSync(relPath: string, rule: string, raw: string): string {
+  const { N, r, p, keyLength } = CONTENT_FINGERPRINT_SCRYPT;
+  return scryptSync(raw, saltFor(relPath, rule), keyLength, { N, r, p, maxmem: MAXMEM }).toString('hex');
+}
+
+function deriveAsync(relPath: string, rule: string, raw: string): Promise<string> {
+  const { N, r, p, keyLength } = CONTENT_FINGERPRINT_SCRYPT;
+  return new Promise((resolve, reject) =>
+    scrypt(raw, saltFor(relPath, rule), keyLength, { N, r, p, maxmem: MAXMEM }, (err, key) =>
+      err ? reject(err) : resolve(key.toString('hex')),
+    ),
+  );
 }
 
 /**
  * The published content fingerprint (`vg-fp-v3`):
  * `scrypt(raw match, salt = "vg-fp-v3" NUL relpath NUL rule)`, 32 bytes, hex.
+ * One derivation per call, no memo and no cap: for a caller deriving one key.
+ * A scan uses a {@link ContentKeyRun}, which memoizes and bounds the work.
  *
  * The salt is fixed and public by design: CI and a laptop must agree, and a
- * baseline is committed. It carries the path and the rule so an attacker's
- * work on one finding is useless for any other. Memoized per distinct
- * (path, rule, value) within the process, keyed on the in-process HMAC, so
- * the cost scales with distinct findings, not matches or output formats.
+ * baseline is committed. The path and rule in it mean one derivation answers
+ * one (path, rule, guess) only, so a guess list must be re-run per finding
+ * shape. It has no repository component, so a dictionary precomputed for a
+ * common pair (`.env`, `database-url`, say) is reusable across every
+ * repository that has that pair. None was added on purpose: the only stable
+ * repository identity is its root commit, which a shallow CI checkout cannot
+ * see, so CI and a laptop would derive different keys and committed
+ * baselines would stop matching.
  */
 export function contentFingerprintV3(relPath: string, rule: string, raw: string): string {
-  const k = memoKey(relPath, rule, raw);
-  const hit = memo.get(k);
-  if (hit !== undefined) return hit;
-  const { N, r, p, keyLength } = CONTENT_FINGERPRINT_SCRYPT;
-  const out = scryptSync(raw, saltFor(relPath, rule), keyLength, { N, r, p, maxmem: MAXMEM }).toString('hex');
-  remember(k, out);
-  return out;
+  return deriveSync(relPath, rule, raw);
+}
+
+/** One finding's inputs to a content fingerprint. */
+export interface ContentKeyInput {
+  relPath: string;
+  rule: string;
+  raw: string;
 }
 
 /**
- * Compute the content fingerprints of many findings ahead of the synchronous
- * readers (the baseline reader and the formatters), concurrently on libuv's
- * thread pool rather than one after another on the main thread. Same values,
- * same memo: a later {@link contentFingerprintV3} call is a lookup. Purely an
- * optimisation; a caller that skips it gets the same output, later.
+ * The content fingerprints of one run (one CLI scan, one baseline write, one
+ * MCP tool call). It owns its memo, so nothing evicts a key the same run
+ * still needs, and it bounds the run's scrypt work at `cap` distinct
+ * (path, rule, value) derivations; keys past the cap are refused (undefined),
+ * never computed in a faster form. Memo keys are the in-process HMAC of the
+ * value, never the value. Dropped with the run.
  */
-export async function primeContentFingerprintsV3(
-  items: Iterable<{ relPath: string; rule: string; raw: string }>,
-  concurrency = 4,
-): Promise<void> {
-  const todo = new Map<string, { relPath: string; rule: string; raw: string }>();
-  for (const it of items) {
-    const k = memoKey(it.relPath, it.rule, it.raw);
-    if (!memo.has(k)) todo.set(k, it);
+export class ContentKeyRun {
+  private readonly memo = new Map<string, string>();
+  private readonly refused = new Set<string>();
+  private derived = 0;
+
+  constructor(readonly cap: number = CONTENT_KEY_DERIVATION_CAP) {}
+
+  private static key(relPath: string, rule: string, raw: string): string {
+    return `${relPath}\0${rule}\0${processValueDigest(raw)}`;
   }
-  const queue = [...todo.entries()];
-  const { N, r, p, keyLength } = CONTENT_FINGERPRINT_SCRYPT;
-  const worker = async (): Promise<void> => {
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      const [k, { relPath, rule, raw }] = next;
-      const out = await new Promise<Buffer>((resolve, reject) =>
-        scrypt(raw, saltFor(relPath, rule), keyLength, { N, r, p, maxmem: MAXMEM }, (err, key) =>
-          err ? reject(err) : resolve(key),
-        ),
-      );
-      remember(k, out.toString('hex'));
+
+  /** Distinct findings this run refused a content fingerprint because of the cap. */
+  get overCap(): number {
+    return this.refused.size;
+  }
+
+  /** Distinct derivations performed (or claimed by a prime in progress). */
+  get derivations(): number {
+    return this.derived;
+  }
+
+  /** Claim a derivation slot for `k`, or record `k` as refused. */
+  private claim(k: string): boolean {
+    if (this.refused.has(k)) return false;
+    if (this.derived >= this.cap) {
+      this.refused.add(k);
+      return false;
     }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, queue.length)) }, worker));
+    this.derived++;
+    return true;
+  }
+
+  /** The key, derived on demand within the cap; undefined past it. */
+  get(relPath: string, rule: string, raw: string): string | undefined {
+    const k = ContentKeyRun.key(relPath, rule, raw);
+    const hit = this.memo.get(k);
+    if (hit !== undefined) return hit;
+    if (!this.claim(k)) return undefined;
+    const out = deriveSync(relPath, rule, raw);
+    this.memo.set(k, out);
+    return out;
+  }
+
+  /**
+   * Derive the keys of `items` ahead of the synchronous readers, `concurrency`
+   * at a time on libuv's thread pool. Slots are claimed in input order, so
+   * which findings fall past the cap is the same on every run over the same
+   * results. An optimisation: a reader that finds a key missing derives it.
+   */
+  async prime(items: Iterable<ContentKeyInput>, concurrency = 4): Promise<void> {
+    const todo: Array<[string, ContentKeyInput]> = [];
+    const queued = new Set<string>();
+    for (const it of items) {
+      const k = ContentKeyRun.key(it.relPath, it.rule, it.raw);
+      if (this.memo.has(k) || queued.has(k)) continue;
+      if (!this.claim(k)) continue;
+      queued.add(k);
+      todo.push([k, it]);
+    }
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < todo.length) {
+        const [k, { relPath, rule, raw }] = todo[next++];
+        this.memo.set(k, await deriveAsync(relPath, rule, raw));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, todo.length)) }, worker));
+  }
 }
 
 /**

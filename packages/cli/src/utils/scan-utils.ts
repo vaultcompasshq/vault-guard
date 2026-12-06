@@ -42,6 +42,7 @@ import {
   type JsonOutput,
   type JsonRunMetadata,
   type TrustBaseReport,
+  type ContentKeyRun,
   type PullRequestSkips,
   type PlainFileSetInfo,
   type ScanSkipCounts,
@@ -79,6 +80,8 @@ export interface ScanFormatOptions {
   contentRoot?: string;
   /** Pull-request mode's report, when the run was given `--trust-base`. */
   trustBase?: TrustBaseReport;
+  /** The run's primed content keys, so the formatter reuses them. */
+  contentKeys?: ContentKeyRun;
 }
 
 export function formatJson(results: ScanResult[], opts: ScanFormatOptions = {}): string {
@@ -89,6 +92,7 @@ export function formatJson(results: ScanResult[], opts: ScanFormatOptions = {}):
     diagnostics: opts.diagnostics,
     run: opts.run,
     trustBase: opts.trustBase,
+    contentKeys: opts.contentKeys,
   });
 }
 export function formatSarif(results: ScanResult[], opts: ScanFormatOptions = {}): string {
@@ -99,6 +103,7 @@ export function formatSarif(results: ScanResult[], opts: ScanFormatOptions = {})
     diagnostics: opts.diagnostics,
     run: opts.run,
     trustBase: opts.trustBase,
+    contentKeys: opts.contentKeys,
   });
 }
 

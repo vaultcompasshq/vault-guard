@@ -3,12 +3,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import type { SecretMatch } from './types';
 import { climbsOut } from './utils/dot-dot';
-import {
-  MATCH_VALUE,
-  contentFingerprintV3,
-  legacyContentFingerprintV2,
-  primeContentFingerprintsV3,
-} from './value-digest';
+import { MATCH_VALUE, ContentKeyRun, contentFingerprintV3, legacyContentFingerprintV2, type ContentKeyInput } from './value-digest';
 
 function relativeFingerprintKey(file: string, cwd: string | null): string {
   if (cwd === null) return file.split(path.sep).join('/');
@@ -62,11 +57,15 @@ function rawValue(m: SecretMatch): string | undefined {
   if (m.valueDigest === undefined) return undefined;
   const holder = m[MATCH_VALUE];
   if (holder === undefined) {
-    // A match that claims a value but does not carry one was not built by the
-    // scanner. Refuse rather than publish (or match) a key for nothing.
+    // A match that claims a value but does not carry one lost its holder on
+    // the way (or was not built by the scanner). Refuse rather than publish
+    // (or match) a key for nothing.
     throw new Error(
-      `vault-guard: a ${m.type} match carries a value digest but no matched value; ` +
-        'content fingerprints are derived only from matches the scanner produced',
+      `vault-guard: a ${m.type} match carries a valueDigest but not the matched value it was taken from. ` +
+        'The value travels on the match object under a symbol and is lost by structuredClone, ' +
+        'postMessage (worker threads) and a JSON round-trip; a content fingerprint, formatJson, formatSarif ' +
+        'and applyBaseline need it. Pass the SecretMatch objects the scanner returned (object spreads keep ' +
+        'the value), or delete valueDigest from a match you rebuilt so it is treated as having no content key.',
     );
   }
   return holder.reveal();
@@ -81,14 +80,19 @@ function rawValue(m: SecretMatch): string | undefined {
  * while a rename, a copy into another file or a different value is a new key.
  * Undefined for a match that carries no value digest (a header-only rule),
  * which never gets a content key: its match text is the same for every key.
+ *
+ * With `run`, the key comes from that run's memo and is undefined once the
+ * run's derivation cap is reached (see {@link ContentKeyRun}). Without one,
+ * it is derived directly, every call.
  */
 export function contentFingerprintForMatch(
   root: string,
   fileAbs: string,
   m: SecretMatch,
+  run?: ContentKeyRun,
 ): string | undefined {
   if (m.valueDigest === undefined) return undefined;
-  return contentFingerprintAtPath(contentRelPath(fileAbs, root), m);
+  return contentFingerprintAtPath(contentRelPath(fileAbs, root), m, run);
 }
 
 /**
@@ -96,10 +100,10 @@ export function contentFingerprintForMatch(
  * content-relative path (the group builder, which keys every member of a
  * group on one path).
  */
-export function contentFingerprintAtPath(relPath: string, m: SecretMatch): string | undefined {
+export function contentFingerprintAtPath(relPath: string, m: SecretMatch, run?: ContentKeyRun): string | undefined {
   const raw = rawValue(m);
   if (raw === undefined) return undefined;
-  return contentFingerprintV3(relPath, m.type, raw);
+  return run ? run.get(relPath, m.type, raw) : contentFingerprintV3(relPath, m.type, raw);
 }
 
 /**
@@ -112,26 +116,30 @@ export function contentFingerprint(relPath: string, rule: string, value: string)
 }
 
 /**
- * Compute, concurrently, the content fingerprint of every value-bearing match
- * in `results`, keyed on `root` as {@link contentFingerprintForMatch} keys
- * them, so the synchronous readers that follow (baseline, JSON, SARIF) find
- * them memoized. An optimisation only: output is the same without it.
+ * Derive, concurrently and within `run`'s cap, the content fingerprint of
+ * every value-bearing match in `results`, keyed on `root` as
+ * {@link contentFingerprintForMatch} keys them, so the synchronous readers
+ * that follow (baseline, JSON, SARIF, groups) find them in `run`. Matches are
+ * taken in result order, so which findings fall past the cap is
+ * deterministic. Returns `run` for chaining.
  */
 export async function primeContentFingerprints(
   root: string,
   results: ReadonlyArray<{ file: string; matches: SecretMatch[] }>,
-): Promise<void> {
-  const items: Array<{ relPath: string; rule: string; raw: string }> = [];
+  run: ContentKeyRun = new ContentKeyRun(),
+): Promise<ContentKeyRun> {
+  const items: ContentKeyInput[] = [];
   for (const r of results) {
     let rel: string | undefined;
     for (const m of r.matches) {
-      const raw = m.valueDigest === undefined ? undefined : m[MATCH_VALUE]?.reveal();
+      const raw = rawValue(m);
       if (raw === undefined) continue;
       rel ??= contentRelPath(r.file, root);
       items.push({ relPath: rel, rule: m.type, raw });
     }
   }
-  await primeContentFingerprintsV3(items);
+  await run.prime(items);
+  return run;
 }
 
 /**

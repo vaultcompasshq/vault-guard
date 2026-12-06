@@ -16,6 +16,7 @@ import {
   legacyContentFingerprintForMatch,
   rootPositionalFingerprint,
 } from './match-fingerprint';
+import { ContentKeyRun } from './value-digest';
 
 /** Default baseline filename (same discovery walk as `.vault-guard.json`). */
 export const BASELINE_FILENAME = '.vault-guard.baseline.json';
@@ -81,11 +82,20 @@ export interface LoadBaselineOutcome {
   parseError?: string;
 }
 
+/**
+ * The value of a baseline's top-level `content_fingerprint_format` field when
+ * every content entry in it is `vg-fp-v3`. Written by `baseline --write` from
+ * the release that introduced v3; a file without it may hold `vg-fp-v2` keys.
+ */
+export const BASELINE_CONTENT_FORMAT = 'vg-fp-v3';
+
 /** The parsed form of one baseline document. */
 export interface ParsedBaseline {
   fingerprints: Set<string>;
   entries: BaselineEntry[] | null;
   parseError?: string;
+  /** The top-level `content_fingerprint_format` string, when present. */
+  contentFormat?: string;
 }
 
 /**
@@ -172,9 +182,11 @@ export function parseBaselineText(raw: string): ParsedBaseline {
     if (error !== undefined) {
       return { fingerprints: out, entries: [], parseError: `${error}; nothing is suppressed` };
     }
+    const format = (parsed as { content_fingerprint_format?: unknown }).content_fingerprint_format;
     return {
       fingerprints: out,
       entries,
+      ...(typeof format === 'string' ? { contentFormat: format } : {}),
       ...(warnings.length > 0 ? { parseError: warnings.join('; ') } : {}),
     };
   } catch {
@@ -271,6 +283,12 @@ export interface BaselineMatchContext {
    * finding came from, and nothing is re-read after the scan.
    */
   readBytes?: (file: string, source?: MatchSource, stage?: 2 | 3) => Buffer;
+  /**
+   * The run's content keys (memo and derivation cap). Defaults to a fresh
+   * one for this call. A value-bearing match the cap refused a key cannot be
+   * matched by a `vg-fp-v3` entry in this run and stays reported.
+   */
+  contentKeys?: ContentKeyRun;
 }
 
 /**
@@ -338,6 +356,7 @@ export function applyBaseline(
     return digests.get(k) ?? null;
   };
 
+  const contentKeys = ctx.contentKeys ?? new ContentKeyRun();
   let suppressed = 0;
   let legacySuppressed = 0;
   const out: FileScanResult[] = [];
@@ -356,7 +375,7 @@ export function applyBaseline(
         );
       let slot = slotFor(
         valueBearing
-          ? contentFingerprintForMatch(ctx.contentRoot, r.file, m)
+          ? contentFingerprintForMatch(ctx.contentRoot, r.file, m, contentKeys)
           : rootPositionalFingerprint(ctx.contentRoot, r.file, m),
       );
       if (!slot && valueBearing) {

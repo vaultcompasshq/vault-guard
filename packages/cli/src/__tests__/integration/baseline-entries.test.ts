@@ -372,6 +372,31 @@ describe('baseline entries', () => {
       expect(doc.diagnostics?.some(x => x.code === 'baseline.outdated') ?? false).toBe(false);
     });
 
+    it('a scoped --write refuses while v2 entries sit outside its path, then works after a full write', async () => {
+      await seedV2();
+      write('other/b.ts', `export const k = "${KEY_C}";\n`);
+      commit('a second finding elsewhere');
+      const before = fs.readFileSync(path.join(dir, '.vault-guard.baseline.json'), 'utf-8');
+      const refused = await capture(() => baselineCommand('other', { write: true, includeCritical: true }));
+      expect(refused.code).toBe(2);
+      expect(refused.err).toContain('would keep entries outside that path in the old vg-fp-v2 format');
+      expect(refused.err).toContain('vault-guard baseline --write');
+      expect(fs.readFileSync(path.join(dir, '.vault-guard.baseline.json'), 'utf-8')).toBe(before);
+
+      // A full write converts the file and marks it; a scoped write is then allowed.
+      expect((await capture(() => baselineCommand('.', { write: true, includeCritical: true }))).code).toBe(0);
+      const full = JSON.parse(fs.readFileSync(path.join(dir, '.vault-guard.baseline.json'), 'utf-8')) as {
+        content_fingerprint_format?: string;
+        entries: Array<{ fingerprint: string }>;
+      };
+      expect(full.content_fingerprint_format).toBe('vg-fp-v3');
+      expect(full.entries.map(e => e.fingerprint)).not.toContain(v2Key());
+      expect((await capture(() => baselineCommand('other', { write: true, includeCritical: true }))).code).toBe(0);
+      const scoped = fs.readFileSync(path.join(dir, '.vault-guard.baseline.json'), 'utf-8');
+      expect(scoped).not.toContain(v2Key());
+      expect(JSON.parse(scoped).entries).toHaveLength(2);
+    });
+
     it('baseline --write converts the v2 entry to v3 and writes no v2 key', async () => {
       await seedV2();
       const r = await captureLog(() => baselineCommand('.', { write: true, includeCritical: true }));
