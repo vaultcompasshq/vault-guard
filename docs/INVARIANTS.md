@@ -1974,3 +1974,29 @@ publish`. Mutations, 2026-11-08, each made to release.yml in place and
 restored: `continue-on-error: true` on "Publish to npm" turned 1 red;
 publishing `"./${dir}"` instead of the tarball turned 1 red; the skip
 without its `return 0` turned 1 red.
+
+## A published content fingerprint is a slow KDF, and the fast digest never leaves the process
+
+Every content fingerprint that is written out (JSON `content_fingerprint`,
+SARIF `partialFingerprints["vault-guard/v3"]`, a group's `members_digest`,
+a baseline entry) is `vg-fp-v3`: `scrypt(matched text, salt = "vg-fp-v3"
+NUL relpath NUL rule)`, with the parameters in
+`CONTENT_FINGERPRINT_SCRYPT`. The salt is fixed and public because CI and a
+laptop must agree and baselines are committed; no per-machine or stored key
+is used for anything published. `SecretMatch.valueDigest` is an
+HMAC-SHA256 under a random key drawn once per process, used only to compare
+and deduplicate matches; no output carries it. The raw matched text rides
+on the match under a symbol, inside a holder that JSON and `util.inspect`
+do not show. The `vg-fp-v2` form is computed only by the baseline reader
+and the baseline writer's report, in-process, for one minor release of
+compatibility, and is never written.
+
+**Enforced by:** `packages/core/src/__tests__/value-digest.test.ts`
+(`is the scrypt of the value under the fixed, versioned, public salt`,
+`is stable within the process and is not the SHA-256 of the value`,
+`a v2 entry suppresses the finding and is counted as legacy`);
+`scan-output.test.ts` (`adds the content fingerprint as vault-guard/v3 and
+in JSON, keyed on the content root`, which also checks that neither format
+contains the raw value or the in-process digest); `value-bearing.test.ts`.
+Not covered: that no future output path serializes a match whole; the MCP
+`scan_directory` results strip `valueDigest` by hand.

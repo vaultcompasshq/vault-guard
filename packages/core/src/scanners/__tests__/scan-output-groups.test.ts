@@ -4,6 +4,7 @@ import path from 'path';
 import { contentRunCounts, demotionText, formGroups, formatJson, formatSarif, type FileScanResult } from '../../scan-output';
 import { contentFingerprint, rootPositionalFingerprint } from '../../match-fingerprint';
 import type { SecretMatch } from '../../types';
+import { MATCH_VALUE, valueFields } from '../../value-digest';
 
 /**
  * Grouping as presentation (design 2026-10-17 data files, sections 5 and 8):
@@ -24,7 +25,7 @@ function member(i: number, extra: Partial<SecretMatch> = {}): SecretMatch {
     offset: 1000 + i * 200,
     matchLength: 120,
     severity: 'high',
-    valueDigest: `digest${i}`,
+    ...valueFields(`eyJhbGciOiJIUzI1NiJ9.member${i}`),
     source: 'index',
     groupSlot: SLOT,
     ...extra,
@@ -75,9 +76,9 @@ describe('formGroups', () => {
   });
 
   it('distinct_values counts digests, and members with no digest count once each', () => {
-    const same = [0, 1, 2, 3, 4, 5].map(i => member(i, { valueDigest: i < 3 ? 'a' : 'b' }));
+    const same = [0, 1, 2, 3, 4, 5].map(i => member(i, valueFields(i < 3 ? 'value-a' : 'value-b')));
     expect(formGroups([{ file: FILE, matches: same }], { contentRoot: ROOT }).byFile[0][0].distinct_values).toBe(2);
-    const none = [0, 1, 2, 3, 4].map(i => member(i, { valueDigest: undefined }));
+    const none = [0, 1, 2, 3, 4].map(i => member(i, { valueDigest: undefined, [MATCH_VALUE]: undefined }));
     expect(formGroups([{ file: FILE, matches: none }], { contentRoot: ROOT }).byFile[0][0].distinct_values).toBe(5);
   });
 
@@ -85,10 +86,10 @@ describe('formGroups', () => {
     const ms = [0, 1, 2, 3, 4].map(i => member(i));
     const [g] = formGroups([{ file: FILE, matches: ms }], { contentRoot: ROOT }).byFile[0];
     expect(g.group_id).toBe(sha(['vg-group-v1', 'data/users.csv', 'jwt-token', 'high', 'false', 'column:,:6', 'index', ''].join('\0')));
-    const keys = ms.map(m => contentFingerprint('data/users.csv', 'jwt-token', m.valueDigest!)).sort();
+    const keys = ms.map(m => contentFingerprint('data/users.csv', 'jwt-token', m[MATCH_VALUE]!.reveal())).sort();
     expect(g.members_digest).toBe(sha(keys.join('\0')));
     // A header-only member is keyed by its root-relative positional fingerprint.
-    const header = [0, 1, 2, 3, 4].map(i => member(i, { valueDigest: undefined, type: 'x-rule' }));
+    const header = [0, 1, 2, 3, 4].map(i => member(i, { valueDigest: undefined, [MATCH_VALUE]: undefined, type: 'x-rule' }));
     const [h] = formGroups([{ file: FILE, matches: header }], { contentRoot: ROOT }).byFile[0];
     const hk = header.map(m => rootPositionalFingerprint(ROOT, FILE, m)).sort();
     expect(h.members_digest).toBe(sha(hk.join('\0')));
@@ -99,7 +100,7 @@ describe('formGroups', () => {
     const a = formGroups([{ file: FILE, matches: ms }], { contentRoot: ROOT }).byFile[0][0];
     const rel = formGroups([{ file: FILE, matches: ms }], { contentRoot: ROOT }).byFile[0][0];
     expect(rel.group_id).toBe(a.group_id);
-    const changed = formGroups([{ file: FILE, matches: [...ms.slice(0, 4), member(4, { valueDigest: 'other' })] }], { contentRoot: ROOT }).byFile[0][0];
+    const changed = formGroups([{ file: FILE, matches: [...ms.slice(0, 4), member(4, valueFields('other'))] }], { contentRoot: ROOT }).byFile[0][0];
     expect(changed.group_id).toBe(a.group_id);
     expect(changed.members_digest).not.toBe(a.members_digest);
   });

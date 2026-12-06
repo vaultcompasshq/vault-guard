@@ -34,6 +34,7 @@ export type DiagnosticCode =
   | 'git.staged_files_failed'
   | 'git.warning'
   | 'baseline.invalid'
+  | 'baseline.outdated'
   | 'suppression.inline'
   | 'encoding.unsupported'
   | 'symlink.not_followed';

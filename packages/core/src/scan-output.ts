@@ -5,7 +5,7 @@ import type { Diagnostic } from './diagnostics';
 import {
   fingerprintForMatch,
   contentFingerprintForMatch,
-  contentFingerprint,
+  contentFingerprintAtPath,
   contentRelPath,
   rootPositionalFingerprint,
 } from './match-fingerprint';
@@ -246,22 +246,13 @@ export function formGroups(results: FileScanResult[], opts: { contentRoot?: stri
           'utf8',
         )
         .digest('hex');
-      const keys = ms
-        .map(m =>
-          // The member's baseline key: its content fingerprint when it carries a
-          // value digest, its root-relative positional fingerprint otherwise.
-          m.valueDigest !== undefined
-            ? contentFingerprint(rel as string, m.type, m.valueDigest)
-            : rootPositionalFingerprint(root, r.file, m),
-        )
-        .sort();
       const digests = new Set<string>();
       let undigested = 0;
       for (const m of ms) {
         if (m.valueDigest === undefined) undigested++;
         else digests.add(m.valueDigest);
       }
-      const g: MatchGroup = {
+      const g = {
         group_id,
         rule: m0.type,
         basis: slot.basis,
@@ -273,8 +264,30 @@ export function formGroups(results: FileScanResult[], opts: { contentRoot?: stri
         severity: m0.severity,
         demoted,
         first: ms.slice(0, GROUP_LISTED).map(m => ({ line: m.line, column: m.column })),
-        members_digest: createHash('sha256').update(keys.join('\0'), 'utf8').digest('hex'),
-      };
+      } as MatchGroup;
+      // members_digest reads every member's content fingerprint, the slow
+      // (scrypt) form, so it is computed on first read and then kept: JSON and
+      // SARIF read it, the text display and the run counts never do. It stays
+      // an enumerable property, last in the object as before.
+      const relPath = rel;
+      Object.defineProperty(g, 'members_digest', {
+        enumerable: true,
+        configurable: true,
+        get(): string {
+          const keys = ms
+            .map(m =>
+              // The member's baseline key: its content fingerprint when it carries a
+              // value digest, its root-relative positional fingerprint otherwise.
+              m.valueDigest !== undefined
+                ? (contentFingerprintAtPath(relPath, m) as string)
+                : rootPositionalFingerprint(root, r.file, m),
+            )
+            .sort();
+          const value = createHash('sha256').update(keys.join('\0'), 'utf8').digest('hex');
+          Object.defineProperty(g, 'members_digest', { value, enumerable: true, configurable: true, writable: true });
+          return value;
+        },
+      });
       groups.push(g);
       for (const i of idx) of[i] = g;
     }
@@ -386,9 +399,9 @@ export interface JsonOutput {
       /** SHA-256 hex of `relPath|type|line|offset|matchLength` for baselines (no raw secret). */
       fingerprint: string;
       /**
-       * Content fingerprint (`vg-fp-v2`): keyed on the path relative to the
-       * repository root, the rule and a digest of the raw match, not on the
-       * line. Present only for a value-bearing rule.
+       * Content fingerprint (`vg-fp-v3`): a scrypt digest keyed on the path
+       * relative to the repository root, the rule and the raw match, not on
+       * the line. Present only for a value-bearing rule.
        */
       content_fingerprint?: string;
       /** Which copy the match came from: `index`, `head`, `worktree` or `file`. */
@@ -743,12 +756,14 @@ export function formatSarif(results: FileScanResult[], opts: FormatOptions = {})
       // Same fingerprint the JSON output emits per finding (positional: keyed
       // on relative path + type + line + offset + matchLength). Lets GitHub
       // Code Scanning track a finding's identity across runs.
-      // v2 is the content fingerprint, added beside v1 for value-bearing rules.
+      // v3 is the content fingerprint (`vg-fp-v3`), added beside v1 for
+      // value-bearing rules. It was `vault-guard/v2` while the content key was
+      // the hash-speed `vg-fp-v2` form; the key name moved with the format.
       partialFingerprints: (() => {
         const content = contentKey(opts, fpCwd, file, m);
         return {
           'vault-guard/v1': fingerprintForMatch(fpCwd, file, m),
-          ...(content !== undefined ? { 'vault-guard/v2': content } : {}),
+          ...(content !== undefined ? { 'vault-guard/v3': content } : {}),
         };
       })(),
       ...((): { properties?: Record<string, unknown> } => {

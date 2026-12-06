@@ -70,9 +70,12 @@ export {
   fingerprintForMatch,
   contentFingerprintForMatch,
   contentFingerprint,
+  legacyContentFingerprintForMatch,
+  primeContentFingerprints,
   contentRelPath,
   rootPositionalFingerprint,
 } from './match-fingerprint';
+export { CONTENT_FINGERPRINT_TAG, CONTENT_FINGERPRINT_SCRYPT } from './value-digest';
 export * from './scan-output';
 export * from './diagnostics';
 export { shannonEntropy, DEFAULT_ENTROPY_THRESHOLD } from './utils/entropy';

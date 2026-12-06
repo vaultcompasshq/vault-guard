@@ -3,6 +3,12 @@ import path from 'path';
 import { createHash } from 'crypto';
 import type { SecretMatch } from './types';
 import { climbsOut } from './utils/dot-dot';
+import {
+  MATCH_VALUE,
+  contentFingerprintV3,
+  legacyContentFingerprintV2,
+  primeContentFingerprintsV3,
+} from './value-digest';
 
 function relativeFingerprintKey(file: string, cwd: string | null): string {
   if (cwd === null) return file.split(path.sep).join('/');
@@ -51,9 +57,25 @@ export function contentRelPath(fileAbs: string, root: string): string {
   return relativeFingerprintKey(file, canonical(path.resolve(root)));
 }
 
+/** The raw matched text of a value-bearing match, or undefined for a header-only one. */
+function rawValue(m: SecretMatch): string | undefined {
+  if (m.valueDigest === undefined) return undefined;
+  const holder = m[MATCH_VALUE];
+  if (holder === undefined) {
+    // A match that claims a value but does not carry one was not built by the
+    // scanner. Refuse rather than publish (or match) a key for nothing.
+    throw new Error(
+      `vault-guard: a ${m.type} match carries a value digest but no matched value; ` +
+        'content fingerprints are derived only from matches the scanner produced',
+    );
+  }
+  return holder.reveal();
+}
+
 /**
- * Content fingerprint for a value-bearing match:
- * `sha256("vg-fp-v2" NUL relpath NUL rule NUL sha256(raw match))`.
+ * Content fingerprint for a value-bearing match (`vg-fp-v3`):
+ * `scrypt(raw match, salt = "vg-fp-v3" NUL relpath NUL rule)`, see
+ * {@link contentFingerprintV3}.
  *
  * It does not depend on the line or offset, so moving a finding keeps its key,
  * while a rename, a copy into another file or a different value is a new key.
@@ -66,14 +88,65 @@ export function contentFingerprintForMatch(
   m: SecretMatch,
 ): string | undefined {
   if (m.valueDigest === undefined) return undefined;
-  return contentFingerprint(contentRelPath(fileAbs, root), m.type, m.valueDigest);
+  return contentFingerprintAtPath(contentRelPath(fileAbs, root), m);
 }
 
-/** The content key from its three parts. Exposed for the baseline writer and tests. */
-export function contentFingerprint(relPath: string, rule: string, valueDigest: string): string {
-  return createHash('sha256')
-    .update(`vg-fp-v2\0${relPath}\0${rule}\0${valueDigest}`, 'utf8')
-    .digest('hex');
+/**
+ * {@link contentFingerprintForMatch} for a caller that already holds the
+ * content-relative path (the group builder, which keys every member of a
+ * group on one path).
+ */
+export function contentFingerprintAtPath(relPath: string, m: SecretMatch): string | undefined {
+  const raw = rawValue(m);
+  if (raw === undefined) return undefined;
+  return contentFingerprintV3(relPath, m.type, raw);
+}
+
+/**
+ * The content key from its three parts: the path relative to the content
+ * root, the rule id and the RAW matched text (not a digest of it). Exposed
+ * for the baseline writer and tests.
+ */
+export function contentFingerprint(relPath: string, rule: string, value: string): string {
+  return contentFingerprintV3(relPath, rule, value);
+}
+
+/**
+ * Compute, concurrently, the content fingerprint of every value-bearing match
+ * in `results`, keyed on `root` as {@link contentFingerprintForMatch} keys
+ * them, so the synchronous readers that follow (baseline, JSON, SARIF) find
+ * them memoized. An optimisation only: output is the same without it.
+ */
+export async function primeContentFingerprints(
+  root: string,
+  results: ReadonlyArray<{ file: string; matches: SecretMatch[] }>,
+): Promise<void> {
+  const items: Array<{ relPath: string; rule: string; raw: string }> = [];
+  for (const r of results) {
+    let rel: string | undefined;
+    for (const m of r.matches) {
+      const raw = m.valueDigest === undefined ? undefined : m[MATCH_VALUE]?.reveal();
+      if (raw === undefined) continue;
+      rel ??= contentRelPath(r.file, root);
+      items.push({ relPath: rel, rule: m.type, raw });
+    }
+  }
+  await primeContentFingerprintsV3(items);
+}
+
+/**
+ * The `vg-fp-v2` key an older release would have written for this match, for
+ * the baseline reader's one-minor compatibility path only. Computed in-process
+ * and never written out. Undefined for a header-only match.
+ */
+export function legacyContentFingerprintForMatch(
+  root: string,
+  fileAbs: string,
+  m: SecretMatch,
+): string | undefined {
+  const raw = rawValue(m);
+  if (raw === undefined) return undefined;
+  return legacyContentFingerprintV2(contentRelPath(fileAbs, root), m.type, raw);
 }
 
 /**

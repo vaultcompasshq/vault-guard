@@ -11,6 +11,8 @@ import {
   meetsFailThreshold,
   fingerprintForMatch,
   contentFingerprintForMatch,
+  legacyContentFingerprintForMatch,
+  primeContentFingerprints,
   contentRelPath,
   rootPositionalFingerprint,
   findGitEntryRoot,
@@ -337,15 +339,25 @@ export async function baselineCommand(target: string, options: BaselineOptions):
   // header-only one gets the root-relative positional key plus a digest of the
   // whole file, and is left OUT of the positional list so a 1.9.x runner, which
   // reads only that list, keeps showing it.
-  const entries = new Map<string, BaselineEntry & { positional: string[] }>();
+  // `legacy` is the vg-fp-v2 key an older release wrote for the same finding,
+  // used only to report an old entry as converted rather than dropped and
+  // re-added. It is never written.
+  const entries = new Map<string, BaselineEntry & { positional: string[]; legacy?: string }>();
   const fingerprints = new Set<string>();
+  // The content keys are a slow KDF (vg-fp-v3): compute them concurrently first.
+  await primeContentFingerprints(
+    root,
+    accepted.map(({ file, match }) => ({ file, matches: [match] })),
+  );
   for (const { file, match: m } of accepted) {
     const valueBearing = scanner.isValueBearing(m.type);
     const positional = fingerprintForMatch(cwd, file, m);
     let key: string | undefined;
     let digest: string | undefined;
+    let legacy: string | undefined;
     if (valueBearing) {
       key = contentFingerprintForMatch(root, file, m);
+      legacy = legacyContentFingerprintForMatch(root, file, m);
       // A demoted match stays OUT of the positional list, which has no
       // severity rule: a 1.9.x reader would otherwise suppress the same match
       // at its full severity. Its entries record is its only key (4.5).
@@ -376,6 +388,7 @@ export async function baselineCommand(target: string, options: BaselineOptions):
       count: 1,
       ...(digest !== undefined ? { file_digest: digest } : {}),
       positional: [positional],
+      ...(legacy !== undefined ? { legacy } : {}),
     });
   }
   const entryList = [...entries.values()].sort(
@@ -419,11 +432,18 @@ export async function baselineCommand(target: string, options: BaselineOptions):
   if (previous && previous.entries !== null) {
     const before = new Set(previous.entries.filter(e => inScope(e.file)).map(e => e.fingerprint));
     const after = new Set(entryList.map(e => e.fingerprint));
+    // An entry an older release wrote in the vg-fp-v2 format, for a finding
+    // still present, is rewritten in vg-fp-v3: converted, not dropped and added.
+    const legacyOf = new Map(entryList.map(e => [e.fingerprint, e.legacy]));
+    const convertedFrom = new Set<string>();
     for (const k of after) {
+      const legacyKey = legacyOf.get(k);
       if (before.has(k)) kept++;
+      else if (legacyKey !== undefined && before.has(legacyKey)) convertedFrom.add(legacyKey);
       else added++;
     }
-    for (const k of before) if (!after.has(k)) dropped++;
+    for (const k of before) if (!after.has(k) && !convertedFrom.has(k)) dropped++;
+    if (convertedFrom.size > 0) converted = convertedFrom.size;
   } else if (previous && previous.fingerprints.size > 0) {
     converted = 0;
     const seen = new Set<string>();
@@ -485,6 +505,7 @@ export async function baselineCommand(target: string, options: BaselineOptions):
       ...entryList.map(e => {
         const out: Partial<typeof e> = { ...e };
         delete out.positional;
+        delete out.legacy;
         return out;
       }),
       ...outsideScope,

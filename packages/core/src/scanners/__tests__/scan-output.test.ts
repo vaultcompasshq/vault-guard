@@ -7,6 +7,7 @@ import {
 } from '../../match-fingerprint';
 import type { SecretMatch } from '../../types';
 import type { Diagnostic } from '../../diagnostics';
+import { valueFields } from '../../value-digest';
 
 function makeMatch(over: Partial<SecretMatch> = {}): SecretMatch {
   return {
@@ -229,13 +230,14 @@ describe('scan-output formatters', () => {
       expect(partialFingerprints['vault-guard/v1']).toBe(fingerprintForMatch(cwd, file, match));
     });
 
-    it('adds the content fingerprint as vault-guard/v2 and in JSON, keyed on the content root', () => {
+    it('adds the content fingerprint as vault-guard/v3 and in JSON, keyed on the content root', () => {
       const cwd = '/repo/project/sub';
       const contentRoot = '/repo/project';
       const file = '/repo/project/sub/src/leak.ts';
-      const match = makeMatch({ valueDigest: 'a'.repeat(64) });
+      const raw = `sk-ant-${'a'.repeat(30)}`;
+      const match = makeMatch(valueFields(raw));
       const results: FileScanResult[] = [{ file, matches: [match] }];
-      const expected = contentFingerprint('sub/src/leak.ts', 'anthropic', 'a'.repeat(64));
+      const expected = contentFingerprint('sub/src/leak.ts', 'anthropic', raw);
       expect(contentFingerprintForMatch(contentRoot, file, match)).toBe(expected);
 
       const jsonMatch = JSON.parse(formatJson(results, { cwd, contentRoot })).results[0].matches[0];
@@ -244,7 +246,13 @@ describe('scan-output formatters', () => {
       expect(jsonMatch.fingerprint).toBe(fingerprintForMatch(cwd, file, match));
 
       const sarif = JSON.parse(formatSarif(results, { cwd, contentRoot }));
-      expect(sarif.runs[0].results[0].partialFingerprints['vault-guard/v2']).toBe(expected);
+      expect(sarif.runs[0].results[0].partialFingerprints['vault-guard/v3']).toBe(expected);
+      expect(sarif.runs[0].results[0].partialFingerprints).not.toHaveProperty('vault-guard/v2');
+      // Neither format carries the raw value or the in-process digest.
+      for (const doc of [formatJson(results, { cwd, contentRoot }), formatSarif(results, { cwd, contentRoot })]) {
+        expect(doc).not.toContain(raw);
+        expect(doc).not.toContain(match.valueDigest as string);
+      }
     });
 
     it('a header-only match has no content fingerprint in either format', () => {
@@ -255,7 +263,7 @@ describe('scan-output formatters', () => {
         .matches[0];
       expect(jsonMatch).not.toHaveProperty('content_fingerprint');
       const sarif = JSON.parse(formatSarif(results, { cwd: '/repo/project' }));
-      expect(sarif.runs[0].results[0].partialFingerprints).not.toHaveProperty('vault-guard/v2');
+      expect(sarif.runs[0].results[0].partialFingerprints).not.toHaveProperty('vault-guard/v3');
     });
   });
 

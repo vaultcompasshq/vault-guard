@@ -3,6 +3,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { createHash } from 'crypto';
+
+import { baselineCommand } from '../../commands/baseline';
 import { scanCommand } from '../../commands/scan';
 
 /**
@@ -306,6 +309,86 @@ describe('baseline entries', () => {
       const { code, doc: after } = await scanJson();
       expect(code).toBe(1);
       expect(after.run.baseline_suppressed ?? 0).toBe(0);
+    });
+  });
+  describe('a baseline written before vg-fp-v3 still matches for one minor release', () => {
+    const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex');
+    // The key 1.13.x wrote for KEY_A in src/a.ts: sha256 of tag, path, rule and sha256(value).
+    const v2Key = (): string => sha(`vg-fp-v2\0src/a.ts\0anthropic\0${sha(KEY_A)}`);
+
+    async function captureLog(fn: () => Promise<number>): Promise<{ code: number; log: string }> {
+      // capture() mutes console.log, so record it from inside the callback.
+      const logs: string[] = [];
+      const r = await capture(() => {
+        console.log = (...a: unknown[]): void => {
+          logs.push(a.map(String).join(' '));
+        };
+        return fn();
+      });
+      return { code: r.code, log: logs.join('\n') };
+    }
+
+    async function seedV2(): Promise<void> {
+      write('src/a.ts', `export const k = "${KEY_A}";\n`);
+      const { doc } = await scanJson();
+      const m = doc.results[0].matches[0];
+      expect(m.type).toBe('anthropic');
+      expect(m.content_fingerprint).not.toBe(v2Key());
+      writeBaseline({
+        version: 1,
+        fingerprints: [],
+        entries: [{ fingerprint: v2Key(), rule: 'anthropic', file: 'src/a.ts', line: 1, severity: m.severity, count: 1 }],
+      });
+      commit('base with a v2 baseline');
+    }
+
+    it('a v2 entry suppresses the finding and raises baseline.outdated naming the command', async () => {
+      await seedV2();
+      const { code, doc } = await scanJson();
+      expect(code).toBe(0);
+      expect(doc.run.baseline_suppressed).toBe(1);
+      const d = doc.diagnostics?.find(x => x.code === 'baseline.outdated');
+      expect(d).toBeDefined();
+      expect(d?.ctx.matches).toBe(1);
+      expect(d?.ctx.legacy_format).toBe('vg-fp-v2');
+      expect(String(d?.ctx.detail)).toContain('vault-guard baseline --write');
+    });
+
+    it('text mode says the baseline is outdated', async () => {
+      await seedV2();
+      const r = await captureLog(() => scanCommand('.', 'text'));
+      expect(r.code).toBe(0);
+      expect(r.log).toContain('Baseline outdated: 1 of those matched an entry in the old vg-fp-v2 format.');
+      expect(r.log).toContain('vault-guard baseline --write');
+    });
+
+    it('a v3 baseline raises no notice', async () => {
+      write('src/a.ts', `export const k = "${KEY_A}";\n`);
+      const { doc: before } = await scanJson();
+      writeBaseline({ version: 1, fingerprints: [], entries: entriesFrom(before) });
+      const { code, doc } = await scanJson();
+      expect(code).toBe(0);
+      expect(doc.run.baseline_suppressed).toBe(1);
+      expect(doc.diagnostics?.some(x => x.code === 'baseline.outdated') ?? false).toBe(false);
+    });
+
+    it('baseline --write converts the v2 entry to v3 and writes no v2 key', async () => {
+      await seedV2();
+      const r = await captureLog(() => baselineCommand('.', { write: true, includeCritical: true }));
+      expect(r.code).toBe(0);
+      expect(r.log).toContain('kept 0, added 0, dropped 0 (no longer found), converted 1');
+      const written = JSON.parse(fs.readFileSync(path.join(dir, '.vault-guard.baseline.json'), 'utf-8')) as {
+        entries: Array<{ fingerprint: string }>;
+      };
+      const { doc } = await scanJson();
+      expect(written.entries.map(e => e.fingerprint)).toEqual([
+        // The finding is suppressed now, so read its key from a run without the baseline.
+        expect.any(String),
+      ]);
+      expect(written.entries[0].fingerprint).not.toBe(v2Key());
+      expect(JSON.stringify(written)).not.toContain(sha(KEY_A));
+      expect(doc.run.baseline_suppressed).toBe(1);
+      expect(doc.diagnostics?.some(x => x.code === 'baseline.outdated') ?? false).toBe(false);
     });
   });
 });

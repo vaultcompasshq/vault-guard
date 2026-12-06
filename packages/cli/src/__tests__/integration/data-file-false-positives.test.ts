@@ -1,9 +1,10 @@
-import { createHash } from 'crypto';
+import { createHash, scryptSync } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
 import {
   BINARY_TYPES,
+  CONTENT_FINGERPRINT_SCRYPT,
   SecretScanner,
   applyBaseline,
   fingerprintForMatch,
@@ -154,7 +155,7 @@ describe('data-file false positives: demotion and grouping', () => {
       const jm = matchesOf(j.doc);
       results.forEach((res, i) => {
         expect(res.partialFingerprints['vault-guard/v1']).toBe(jm[i].fingerprint);
-        expect(res.partialFingerprints['vault-guard/v2']).toBe(jm[i].content_fingerprint);
+        expect(res.partialFingerprints['vault-guard/v3']).toBe(jm[i].content_fingerprint);
         expect(res.properties['vault-guard/group']).toBe(jm[i].group_id);
         expect(res.properties['vault-guard/group_size']).toBe(500);
       });
@@ -227,17 +228,19 @@ describe('data-file false positives: demotion and grouping', () => {
       expect(r.log).toContain('1 finding(s) were demoted to low because they sit inside encoded media; --fail-on low blocks on them.');
     });
 
-    it('U8: partialFingerprints are the 1.11.0 formulas', async () => {
+    it('U8: partialFingerprints are the positional 1.11.0 formula and the vg-fp-v3 content formula', async () => {
       const j = await runMode('plain', { 'assets/logo.svg': svg });
       const [m] = matchesOf(j.doc);
       const v1 = createHash('sha256').update(`assets/logo.svg|gcp-api-key|1|${m.offset}|${KEY.length}`, 'utf8').digest('hex');
       expect(m.fingerprint).toBe(v1);
-      const digest = createHash('sha256').update(KEY, 'utf8').digest('hex');
-      const v2 = createHash('sha256').update(`vg-fp-v2\0assets/logo.svg\0gcp-api-key\0${digest}`, 'utf8').digest('hex');
-      expect(m.content_fingerprint).toBe(v2);
+      // The content key moved to vg-fp-v3 (scrypt over the value, salted with
+      // the tag, path and rule) and its SARIF key to vault-guard/v3.
+      const { N, r, p, keyLength } = CONTENT_FINGERPRINT_SCRYPT;
+      const v3 = scryptSync(KEY, 'vg-fp-v3\0assets/logo.svg\0gcp-api-key', keyLength, { N, r, p, maxmem: 256 * 1024 * 1024 }).toString('hex');
+      expect(m.content_fingerprint).toBe(v3);
       process.chdir(j.dir);
       const s = JSON.parse((await capture(() => scanCommand('.', 'sarif'))).stdout);
-      expect(s.runs[0].results[0].partialFingerprints).toEqual({ 'vault-guard/v1': v1, 'vault-guard/v2': v2 });
+      expect(s.runs[0].results[0].partialFingerprints).toEqual({ 'vault-guard/v1': v1, 'vault-guard/v3': v3 });
       expect(s.runs[0].results[0].level).toBe('note');
       expect(s.runs[0].results[0].properties).toMatchObject({ 'vault-guard/demoted_from': 'critical', 'vault-guard/demotion_reason': 'data-uri-binary-payload' });
     });
