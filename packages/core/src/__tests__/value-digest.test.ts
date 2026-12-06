@@ -30,44 +30,44 @@ import {
 
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
 // A low-entropy value of the kind the change protects.
-const PASSWORD = 'postgres://app:hunter2@db.internal:5432/app';
+const LOW_ENTROPY_VALUE = 'postgres://app:hunter2@db.internal:5432/app';
 
 describe('published content fingerprint (vg-fp-v3)', () => {
   it('is the scrypt of the value under the fixed, versioned, public salt', () => {
     expect(CONTENT_FINGERPRINT_TAG).toBe('vg-fp-v3');
     const { N, r, p, keyLength } = CONTENT_FINGERPRINT_SCRYPT;
-    const expected = scryptSync(PASSWORD, 'vg-fp-v3\0config/db.env\0database-url', keyLength, {
+    const expected = scryptSync(LOW_ENTROPY_VALUE, 'vg-fp-v3\0config/db.env\0database-url', keyLength, {
       N,
       r,
       p,
       maxmem: 256 * 1024 * 1024,
     }).toString('hex');
-    expect(contentFingerprint('config/db.env', 'database-url', PASSWORD)).toBe(expected);
+    expect(contentFingerprint('config/db.env', 'database-url', LOW_ENTROPY_VALUE)).toBe(expected);
     expect(expected).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('is stable across calls', () => {
-    const a = contentFingerprint('config/db.env', 'database-url', PASSWORD);
-    const b = contentFingerprint('config/db.env', 'database-url', PASSWORD);
+    const a = contentFingerprint('config/db.env', 'database-url', LOW_ENTROPY_VALUE);
+    const b = contentFingerprint('config/db.env', 'database-url', LOW_ENTROPY_VALUE);
     expect(b).toBe(a);
   });
 
   it('differs by path, by rule and by value', () => {
-    const base = contentFingerprint('config/db.env', 'database-url', PASSWORD);
-    expect(contentFingerprint('config/other.env', 'database-url', PASSWORD)).not.toBe(base);
-    expect(contentFingerprint('config/db.env', 'postgres-url', PASSWORD)).not.toBe(base);
-    expect(contentFingerprint('config/db.env', 'database-url', `${PASSWORD}x`)).not.toBe(base);
+    const base = contentFingerprint('config/db.env', 'database-url', LOW_ENTROPY_VALUE);
+    expect(contentFingerprint('config/other.env', 'database-url', LOW_ENTROPY_VALUE)).not.toBe(base);
+    expect(contentFingerprint('config/db.env', 'postgres-url', LOW_ENTROPY_VALUE)).not.toBe(base);
+    expect(contentFingerprint('config/db.env', 'database-url', `${LOW_ENTROPY_VALUE}x`)).not.toBe(base);
   });
 
   it('is not the v2 form, and neither the v2 form nor the SHA-256 of the value', () => {
-    const v3 = contentFingerprint('config/db.env', 'database-url', PASSWORD);
-    expect(v3).not.toBe(legacyContentFingerprintV2('config/db.env', 'database-url', PASSWORD));
-    expect(v3).not.toBe(sha(PASSWORD));
+    const v3 = contentFingerprint('config/db.env', 'database-url', LOW_ENTROPY_VALUE);
+    expect(v3).not.toBe(legacyContentFingerprintV2('config/db.env', 'database-url', LOW_ENTROPY_VALUE));
+    expect(v3).not.toBe(sha(LOW_ENTROPY_VALUE));
   });
 
   it('the v2 form is the 1.x formula, unchanged', () => {
-    expect(legacyContentFingerprintV2('config/db.env', 'database-url', PASSWORD)).toBe(
-      sha(`vg-fp-v2\0config/db.env\0database-url\0${sha(PASSWORD)}`),
+    expect(legacyContentFingerprintV2('config/db.env', 'database-url', LOW_ENTROPY_VALUE)).toBe(
+      sha(`vg-fp-v2\0config/db.env\0database-url\0${sha(LOW_ENTROPY_VALUE)}`),
     );
   });
 
@@ -99,19 +99,19 @@ describe('published content fingerprint (vg-fp-v3)', () => {
 
 describe('in-process value digest (per-process HMAC)', () => {
   it('is stable within the process and is not the SHA-256 of the value', () => {
-    expect(processValueDigest(PASSWORD)).toBe(processValueDigest(PASSWORD));
-    expect(processValueDigest(PASSWORD)).not.toBe(sha(PASSWORD));
-    expect(processValueDigest(PASSWORD)).not.toBe(processValueDigest(`${PASSWORD}x`));
-    expect(processValueDigest(PASSWORD)).toMatch(/^[0-9a-f]{64}$/);
+    expect(processValueDigest(LOW_ENTROPY_VALUE)).toBe(processValueDigest(LOW_ENTROPY_VALUE));
+    expect(processValueDigest(LOW_ENTROPY_VALUE)).not.toBe(sha(LOW_ENTROPY_VALUE));
+    expect(processValueDigest(LOW_ENTROPY_VALUE)).not.toBe(processValueDigest(`${LOW_ENTROPY_VALUE}x`));
+    expect(processValueDigest(LOW_ENTROPY_VALUE)).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('the wrapped value never shows in JSON or inspect output', () => {
-    const fields = valueFields(PASSWORD);
+    const fields = valueFields(LOW_ENTROPY_VALUE);
     expect(fields[MATCH_VALUE]).toBeInstanceOf(MatchValue);
     expect(JSON.stringify(fields[MATCH_VALUE])).not.toContain('hunter2');
     expect(inspect(fields, { depth: 5, showHidden: true })).not.toContain('hunter2');
     // It survives the object spreads the pipeline copies matches with.
-    expect({ ...fields }[MATCH_VALUE]?.reveal()).toBe(PASSWORD);
+    expect({ ...fields }[MATCH_VALUE]?.reveal()).toBe(LOW_ENTROPY_VALUE);
   });
 });
 
@@ -124,9 +124,9 @@ describe('a v2 baseline entry still matches, for one minor release', () => {
     line: 3,
     column: 4,
     offset: 40,
-    matchLength: PASSWORD.length,
+    matchLength: LOW_ENTROPY_VALUE.length,
     severity: 'high',
-    ...valueFields(PASSWORD),
+    ...valueFields(LOW_ENTROPY_VALUE),
   };
   const results: FileScanResult[] = [{ file, matches: [match] }];
   const ctx = { anchor: root, contentRoot: root, isValueBearing: () => true };
@@ -139,8 +139,8 @@ describe('a v2 baseline entry still matches, for one minor release', () => {
     line: 3,
     ...over,
   });
-  const v2 = sha(`vg-fp-v2\0config/db.env\0database-url\0${sha(PASSWORD)}`);
-  const v3 = contentFingerprint('config/db.env', 'database-url', PASSWORD);
+  const v2 = sha(`vg-fp-v2\0config/db.env\0database-url\0${sha(LOW_ENTROPY_VALUE)}`);
+  const v3 = contentFingerprint('config/db.env', 'database-url', LOW_ENTROPY_VALUE);
 
   it('a v2 entry suppresses the finding and is counted as legacy', () => {
     const out = applyBaseline(results, { fingerprints: new Set(), entries: [entry(v2)] }, ctx);
