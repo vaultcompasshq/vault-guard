@@ -621,7 +621,10 @@ file whose checkout applies no transform. The argument:
    and the content fingerprint is `sha256("vg-fp-v2" NUL relpath NUL rule
    NUL valueDigest)` (`packages/core/src/match-fingerprint.ts:18-22`,
    `:63-67`). The path is
-   the same absolute path either way. Both are unchanged.
+   the same absolute path either way. Both are unchanged. (Since
+   `vg-fp-v3` the content fingerprint is a scrypt digest of the raw match
+   salted with the tag, path and rule; the argument is the same, since the
+   matched text is identical.)
 4. `file_digest` is SHA-256 over the bytes scanned; those bytes are equal.
 
 That is every fingerprint the baseline reads. U9 asserts it directly and

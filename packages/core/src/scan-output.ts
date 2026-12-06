@@ -5,11 +5,12 @@ import type { Diagnostic } from './diagnostics';
 import {
   fingerprintForMatch,
   contentFingerprintForMatch,
-  contentFingerprint,
+  contentFingerprintAtPath,
   contentRelPath,
   rootPositionalFingerprint,
 } from './match-fingerprint';
 import { GROUP_LISTED, GROUP_MIN } from './utils/data-shape';
+import { ContentKeyRun } from './value-digest';
 import { climbsOut } from './utils/dot-dot';
 
 /** One file's scan outcome -- shared by CLI, MCP, and SARIF/JSON formatters. */
@@ -215,8 +216,14 @@ function slotKey(m: SecretMatch): string | undefined {
  * `contentRoot` is the root the content fingerprint is keyed on, so a group
  * id never reads the displayed path.
  */
-export function formGroups(results: FileScanResult[], opts: { contentRoot?: string } = {}): FormedGroups {
+export function formGroups(
+  results: FileScanResult[],
+  opts: { contentRoot?: string; contentKeys?: ContentKeyRun } = {},
+): FormedGroups {
   const root = opts.contentRoot ?? process.cwd();
+  // members_digest is lazy; a caller that never reads it never derives a key.
+  let keysForThisCall: ContentKeyRun | undefined = opts.contentKeys;
+  const runKeys = (): ContentKeyRun => (keysForThisCall ??= new ContentKeyRun());
   const byFile: MatchGroup[][] = [];
   const memberOf: Array<Array<MatchGroup | undefined>> = [];
   for (const r of results) {
@@ -246,22 +253,13 @@ export function formGroups(results: FileScanResult[], opts: { contentRoot?: stri
           'utf8',
         )
         .digest('hex');
-      const keys = ms
-        .map(m =>
-          // The member's baseline key: its content fingerprint when it carries a
-          // value digest, its root-relative positional fingerprint otherwise.
-          m.valueDigest !== undefined
-            ? contentFingerprint(rel as string, m.type, m.valueDigest)
-            : rootPositionalFingerprint(root, r.file, m),
-        )
-        .sort();
       const digests = new Set<string>();
       let undigested = 0;
       for (const m of ms) {
         if (m.valueDigest === undefined) undigested++;
         else digests.add(m.valueDigest);
       }
-      const g: MatchGroup = {
+      const g = {
         group_id,
         rule: m0.type,
         basis: slot.basis,
@@ -273,8 +271,30 @@ export function formGroups(results: FileScanResult[], opts: { contentRoot?: stri
         severity: m0.severity,
         demoted,
         first: ms.slice(0, GROUP_LISTED).map(m => ({ line: m.line, column: m.column })),
-        members_digest: createHash('sha256').update(keys.join('\0'), 'utf8').digest('hex'),
-      };
+      } as MatchGroup;
+      // members_digest reads every member's content fingerprint, the slow
+      // (scrypt) form, so it is computed on first read and then kept: JSON and
+      // SARIF read it, the text display and the run counts never do. It stays
+      // an enumerable property, last in the object as before.
+      const relPath = rel;
+      Object.defineProperty(g, 'members_digest', {
+        enumerable: true,
+        configurable: true,
+        get(): string {
+          const memberKeys = ms
+            .map(m =>
+              // The member's baseline key: its content fingerprint when it carries a
+              // value digest and the run's cap allowed one, its root-relative
+              // positional fingerprint otherwise (no value component either way).
+              (m.valueDigest !== undefined ? contentFingerprintAtPath(relPath, m, runKeys()) : undefined) ??
+              rootPositionalFingerprint(root, r.file, m),
+            )
+            .sort();
+          const value = createHash('sha256').update(memberKeys.join('\0'), 'utf8').digest('hex');
+          Object.defineProperty(g, 'members_digest', { value, enumerable: true, configurable: true, writable: true });
+          return value;
+        },
+      });
       groups.push(g);
       for (const i of idx) of[i] = g;
     }
@@ -386,9 +406,9 @@ export interface JsonOutput {
       /** SHA-256 hex of `relPath|type|line|offset|matchLength` for baselines (no raw secret). */
       fingerprint: string;
       /**
-       * Content fingerprint (`vg-fp-v2`): keyed on the path relative to the
-       * repository root, the rule and a digest of the raw match, not on the
-       * line. Present only for a value-bearing rule.
+       * Content fingerprint (`vg-fp-v3`): a scrypt digest keyed on the path
+       * relative to the repository root, the rule and the raw match, not on
+       * the line. Present only for a value-bearing rule.
        */
       content_fingerprint?: string;
       /** Which copy the match came from: `index`, `head`, `worktree` or `file`. */
@@ -448,6 +468,13 @@ export interface FormatOptions {
    * has no artifact location and does not belong in `results`.
    */
   trustBase?: TrustBaseReport;
+  /**
+   * The run's content keys (see {@link ContentKeyRun}): its memo and its
+   * derivation cap. A caller that primed one passes it so the formatter
+   * reuses those keys; without it each formatter call derives its own, under
+   * the same cap, and adds the cap diagnostic itself when the cap is hit.
+   */
+  contentKeys?: ContentKeyRun;
 }
 
 /**
@@ -621,12 +648,48 @@ function contentKey(
   m: SecretMatch,
 ): string | undefined {
   const root = opts.contentRoot ?? fpCwd ?? process.cwd();
-  return contentFingerprintForMatch(root, file, m);
+  return contentFingerprintForMatch(root, file, m, opts.contentKeys);
 }
 
 /** The groups for a formatter call, keyed on the same root as the content fingerprint. */
 function groupsFor(results: FileScanResult[], opts: FormatOptions, fpCwd: string | null): FormedGroups {
-  return formGroups(results, { contentRoot: opts.contentRoot ?? fpCwd ?? process.cwd() });
+  return formGroups(results, { contentRoot: opts.contentRoot ?? fpCwd ?? process.cwd(), contentKeys: opts.contentKeys });
+}
+
+/**
+ * `opts` with a {@link ContentKeyRun}. When the caller passed none, one is
+ * made for this call and every key derived up front, so a cap hit is known
+ * before the document is built and its diagnostic is added to it.
+ */
+function withContentKeys(results: FileScanResult[], opts: FormatOptions, fpCwd: string | null): FormatOptions {
+  if (opts.contentKeys) return opts;
+  const contentKeys = new ContentKeyRun();
+  const root = opts.contentRoot ?? fpCwd ?? process.cwd();
+  for (const r of results) for (const m of r.matches) contentFingerprintForMatch(root, r.file, m, contentKeys);
+  return contentKeys.overCap > 0
+    ? { ...opts, contentKeys, diagnostics: [...(opts.diagnostics ?? []), contentKeyCapDiagnostic(contentKeys)] }
+    : { ...opts, contentKeys };
+}
+
+/**
+ * The warning a run raises when its {@link ContentKeyRun} refused content
+ * fingerprints at the derivation cap. Those findings are still reported and
+ * still count toward the exit; they publish only their positional key.
+ */
+export function contentKeyCapDiagnostic(keys: ContentKeyRun): Diagnostic {
+  return {
+    code: 'fingerprint.cap_exceeded',
+    severity: 'warning',
+    ctx: {
+      findings: keys.overCap,
+      cap: keys.cap,
+      detail:
+        `${keys.overCap} value-bearing finding(s) beyond the first ${keys.cap} distinct ones in this run were ` +
+        'given no content fingerprint (it is a deliberately slow derivation). They are still reported and still ' +
+        'count toward the exit; their only published key is the positional fingerprint, and no baseline content ' +
+        'entry can suppress them in this run.',
+    },
+  };
 }
 
 /** `opts.run` with the four content counts of section 8.2, always present. */
@@ -634,8 +697,9 @@ function runWithCounts(opts: FormatOptions, results: FileScanResult[], groups: F
   return opts.run ? { ...opts.run, ...contentRunCounts(results, groups) } : undefined;
 }
 
-export function formatJson(results: FileScanResult[], opts: FormatOptions = {}): string {
-  const fpCwd = opts.cwd === undefined ? process.cwd() : opts.cwd;
+export function formatJson(results: FileScanResult[], options: FormatOptions = {}): string {
+  const fpCwd = options.cwd === undefined ? process.cwd() : options.cwd;
+  const opts = withContentKeys(results, options, fpCwd);
   const groups = groupsFor(results, opts, fpCwd);
   const run = runWithCounts(opts, results, groups);
   const output: JsonOutput = {
@@ -687,8 +751,9 @@ const UNSCANNABLE_KIND_TEXT: Record<string, string> = {
 };
 
 /** SARIF 2.1.0 -- compatible with GitHub Code Scanning (upload-sarif action). */
-export function formatSarif(results: FileScanResult[], opts: FormatOptions = {}): string {
-  const fpCwd = opts.cwd === undefined ? process.cwd() : opts.cwd;
+export function formatSarif(results: FileScanResult[], options: FormatOptions = {}): string {
+  const fpCwd = options.cwd === undefined ? process.cwd() : options.cwd;
+  const opts = withContentKeys(results, options, fpCwd);
   const rules = [
     ...new Set(results.flatMap(r => r.matches.map(m => m.type))),
   ].map(id => ({
@@ -743,12 +808,14 @@ export function formatSarif(results: FileScanResult[], opts: FormatOptions = {})
       // Same fingerprint the JSON output emits per finding (positional: keyed
       // on relative path + type + line + offset + matchLength). Lets GitHub
       // Code Scanning track a finding's identity across runs.
-      // v2 is the content fingerprint, added beside v1 for value-bearing rules.
+      // v3 is the content fingerprint (`vg-fp-v3`), added beside v1 for
+      // value-bearing rules. It was `vault-guard/v2` while the content key was
+      // the hash-speed `vg-fp-v2` form; the key name moved with the format.
       partialFingerprints: (() => {
         const content = contentKey(opts, fpCwd, file, m);
         return {
           'vault-guard/v1': fingerprintForMatch(fpCwd, file, m),
-          ...(content !== undefined ? { 'vault-guard/v2': content } : {}),
+          ...(content !== undefined ? { 'vault-guard/v3': content } : {}),
         };
       })(),
       ...((): { properties?: Record<string, unknown> } => {

@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { createHash } from 'crypto';
+import { valueFields } from '../value-digest';
 import { SecretMatch, type ContentDemotion } from '../types';
 import {
   GROUP_MIN,
@@ -769,11 +769,12 @@ export class SecretScanner {
           offset: match.index,
           matchLength: fullMatch.length,
           severity,
-          // Only a digest leaves the scanner, and only for a rule whose match
-          // holds the secret: see PatternEntry.valueBearing.
-          ...(valueBearing
-            ? { valueDigest: createHash('sha256').update(fullMatch, 'utf8').digest('hex') }
-            : {}),
+          // Only for a rule whose match holds the secret (see
+          // PatternEntry.valueBearing): an in-process digest to compare on,
+          // and the raw text, wrapped, from which the published content
+          // fingerprint is derived lazily (value-digest.ts). Neither is
+          // written out as is.
+          ...(valueBearing ? valueFields(fullMatch) : {}),
         });
       }
     }

@@ -701,7 +701,7 @@ The file keeps two lists:
   "comment": "Written by vault-guard baseline --write; ...",
   "fingerprints": ["<positional sha256>"],
   "entries": [
-    { "fingerprint": "<content sha256>", "rule": "jwt-token",
+    { "fingerprint": "<content key, vg-fp-v3>", "rule": "jwt-token",
       "file": "data/rows.csv", "line": 7187, "severity": "high", "count": 1 }
   ]
 }
@@ -725,10 +725,31 @@ The file keeps two lists:
   file. It applies neither `count` nor the severity bound, and marker-only
   findings are left out of it, so a 1.9.x runner keeps showing them.
 
-A committed digest lets someone confirm a guessed low-entropy secret. The
-plaintext already sits in the same repository and its history, so the added
-exposure is an entry that outlives a history rewrite; `--write` regenerates the
-file and drops stale entries. See **[docs/PRODUCT_SCOPE.md](./docs/PRODUCT_SCOPE.md)**.
+The content key (`vg-fp-v3`) is a scrypt digest of the matched text (N = 2^12,
+r = 8, p = 1), salted with a fixed public tag, the path and the rule, so the same
+finding gets the same key on every machine. It is deliberately slow: someone
+holding a key (from a committed baseline or a public SARIF upload) who tries to
+guess a low-entropy value such as a database password pays a memory-hard
+derivation per guess and per (path, rule) pair, where the `vg-fp-v2` key of
+1.13.x and earlier cost one SHA-256. The salt has no repository component (a
+shallow CI checkout could not compute one that a laptop agrees with), so a
+dictionary precomputed for a common pair is reusable across repositories. A run
+derives at most 10,000 content keys; findings past that are still reported and
+still block, publish only their positional fingerprint, and the run raises a
+`fingerprint.cap_exceeded` warning. Keys already published in the `vg-fp-v2`
+form stay guessable: rotate any low-entropy secret that was flagged. It still cannot protect a value from a short guess
+list, and the plaintext already sits in the same repository and its history, so
+the added exposure is an entry that outlives a history rewrite; `--write`
+regenerates the file and drops stale entries. See
+**[docs/PRODUCT_SCOPE.md](./docs/PRODUCT_SCOPE.md)**.
+
+**Baselines written before vg-fp-v3.** For one minor release an entry in the old
+`vg-fp-v2` form still suppresses its finding (same count and severity rules),
+and the run says so: a `Baseline outdated:` line in text mode and a
+`baseline.outdated` warning diagnostic in JSON and SARIF. Regenerate the file
+with `vault-guard baseline --write` from the repository root and commit it
+through review; the writer reports the old entries as converted. The minor release
+after that matches `vg-fp-v3` only.
 
 **Inline suppression:**
 
@@ -817,7 +838,8 @@ what was scanned", not "nothing there".
 - `matches[].content_fingerprint`: the content key a baseline entry uses, for
   rules whose match holds the secret. `matches[].fingerprint` keeps its
   positional meaning. SARIF adds it as `partialFingerprints["vault-guard/v2"]`
-  beside `vault-guard/v1`.
+  beside `vault-guard/v1`. (Since the `vg-fp-v3` change the key is
+  `vault-guard/v3`; see the CHANGELOG.)
 
 **Fields added in 1.12.0**, all additive, and the four `run` counts always
 present, zero included:

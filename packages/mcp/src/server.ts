@@ -10,6 +10,8 @@ import {
   formatJson,
   formatSarif,
   formGroups,
+  primeContentFingerprints,
+  contentKeyCapDiagnostic,
   contentRunCounts,
   climbsOut,
   type FileScanResult,
@@ -88,6 +90,13 @@ function makeScanner(config: VaultGuardConfig): SecretScanner {
  * `workspace-scan.ts`) and lists a larger file as not scanned.
  */
 const MAX_SCAN_BYTES = 10 * 1024 * 1024;
+
+/** A match as the tool returns it: everything but the in-process `valueDigest`. */
+function withoutValueDigest(m: FileScanResult['matches'][number]): Omit<FileScanResult['matches'][number], 'valueDigest'> {
+  const { valueDigest: _inProcessOnly, ...rest } = m;
+  void _inProcessOnly;
+  return rest;
+}
 
 function toolPayload(obj: unknown): { content: Array<{ type: 'text'; text: string }> } {
   return {
@@ -215,6 +224,9 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       const t0 = Date.now();
       const outcome = await scanWorkspaceDirectory(dir, scanner, 10, configIgnorePatterns(config));
       const { results, filesScanned, bytesScanned, overBudget, unscannable } = outcome;
+      // The JSON and SARIF below key content fingerprints on `dir` (a slow KDF): compute them concurrently first.
+      const contentKeys = await primeContentFingerprints(dir, results);
+      const keyDiagnostics = contentKeys.overCap > 0 ? [contentKeyCapDiagnostic(contentKeys)] : [];
       // What the embedded documents must also say: every file this run did not
       // vouch for, with the same kinds the CLI uses (an over-budget file counts,
       // as it does there). Paths are relative to the scanned directory.
@@ -257,10 +269,12 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         ...(unscannable.length > 0
           ? { not_scanned: unscannable.map(u => ({ ...u, file: relToDir(u.file) })) }
           : {}),
-        json: JSON.parse(formatJson(results, { cwd: dir, run })) as unknown,
-        sarif: formatSarif(results, { cwd: dir, run }),
+        json: JSON.parse(formatJson(results, { cwd: dir, run, contentKeys, diagnostics: keyDiagnostics })) as unknown,
+        sarif: formatSarif(results, { cwd: dir, run, contentKeys, diagnostics: keyDiagnostics }),
         // Same paths as the embedded documents: relative to the scanned directory.
-        results: results.map(r => ({ ...r, file: relToDir(r.file) })),
+        // Without the in-process value digest: it means nothing outside this
+        // process and is never published. The content key is in `json`.
+        results: results.map(r => ({ ...r, file: relToDir(r.file), matches: r.matches.map(withoutValueDigest) })),
       });
     },
   );
@@ -299,6 +313,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         patterns_active: scanner.getActivePatternCount(),
       };
       const results: FileScanResult[] = matches.length ? [{ file: fp, matches }] : [];
+      const contentKeys = await primeContentFingerprints(workspaceRoot, results);
+      const keyDiagnostics = contentKeys.overCap > 0 ? [contentKeyCapDiagnostic(contentKeys)] : [];
       // Post-hoc budget: the scan is synchronous and already finished, so this
       // cannot preempt a runaway. It marks the result as untrusted rather than
       // handing an agent a silent "clean".
@@ -321,8 +337,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
               ],
             }
           : {}),
-        json: JSON.parse(formatJson(results, { cwd: workspaceRoot, run })) as unknown,
-        sarif: formatSarif(results, { cwd: workspaceRoot, run }),
+        json: JSON.parse(formatJson(results, { cwd: workspaceRoot, run, contentKeys, diagnostics: keyDiagnostics })) as unknown,
+        sarif: formatSarif(results, { cwd: workspaceRoot, run, contentKeys, diagnostics: keyDiagnostics }),
       });
     },
   );
@@ -351,6 +367,9 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       const matches = scanner.scanContent(text);
       const label = virtual_path ?? 'inline://snippet';
       const results: FileScanResult[] = matches.length ? [{ file: label, matches }] : [];
+      // Keyed on the label (cwd null below). Primed off the event loop, under the cap.
+      const contentKeys = await primeContentFingerprints(process.cwd(), results);
+      const keyDiagnostics = contentKeys.overCap > 0 ? [contentKeyCapDiagnostic(contentKeys)] : [];
       const run: JsonRunMetadata = {
         duration_ms: Date.now() - t0,
         files_scanned: 1,
@@ -360,8 +379,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       return toolPayload({
         summary: { total_matches: matches.length, ...contentSummary(results, undefined) },
         // virtual_path is a label, not a real path; skip relativization to preserve it verbatim.
-        json: JSON.parse(formatJson(results, { cwd: null, run })) as unknown,
-        sarif: formatSarif(results, { cwd: null, run }),
+        json: JSON.parse(formatJson(results, { cwd: null, run, contentKeys, diagnostics: keyDiagnostics })) as unknown,
+        sarif: formatSarif(results, { cwd: null, run, contentKeys, diagnostics: keyDiagnostics }),
       });
     },
   );

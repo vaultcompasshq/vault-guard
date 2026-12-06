@@ -13,11 +13,22 @@ import {
 import {
   fingerprintForMatch,
   contentFingerprintForMatch,
+  legacyContentFingerprintForMatch,
   rootPositionalFingerprint,
 } from './match-fingerprint';
+import { ContentKeyRun } from './value-digest';
 
 /** Default baseline filename (same discovery walk as `.vault-guard.json`). */
 export const BASELINE_FILENAME = '.vault-guard.baseline.json';
+
+/**
+ * What a run says when a baseline entry matched only in the `vg-fp-v2`
+ * format (see {@link applyBaseline}). Shared by the text line and the
+ * `baseline.outdated` diagnostic.
+ */
+export const BASELINE_OUTDATED_DETAIL =
+  'Entries in that format are accepted until the next minor release only. Regenerate the file with ' +
+  '"vault-guard baseline --write" from the repository root and commit it through review.';
 
 export interface BaselineFileV1 {
   version: 1;
@@ -37,7 +48,9 @@ function isBaselineSeverity(v: unknown): v is BaselineSeverity {
  * One accepted finding in the `entries` list.
  *
  * For a value-bearing rule `fingerprint` is the content fingerprint
- * (`vg-fp-v2`). For a header-only rule it is the positional fingerprint taken
+ * (`vg-fp-v3`; an entry an older release wrote holds the `vg-fp-v2` form,
+ * which the reader still accepts for one minor release, see
+ * {@link applyBaseline}). For a header-only rule it is the positional fingerprint taken
  * relative to the content root, and `file_digest` (SHA-256 over the file's raw
  * bytes) must match too. Which of the two applies is decided by the CURRENT
  * rule table at read time, never by the entry's shape.
@@ -69,11 +82,20 @@ export interface LoadBaselineOutcome {
   parseError?: string;
 }
 
+/**
+ * The value of a baseline's top-level `content_fingerprint_format` field when
+ * every content entry in it is `vg-fp-v3`. Written by `baseline --write` from
+ * the release that introduced v3; a file without it may hold `vg-fp-v2` keys.
+ */
+export const BASELINE_CONTENT_FORMAT = 'vg-fp-v3';
+
 /** The parsed form of one baseline document. */
 export interface ParsedBaseline {
   fingerprints: Set<string>;
   entries: BaselineEntry[] | null;
   parseError?: string;
+  /** The top-level `content_fingerprint_format` string, when present. */
+  contentFormat?: string;
 }
 
 /**
@@ -160,9 +182,11 @@ export function parseBaselineText(raw: string): ParsedBaseline {
     if (error !== undefined) {
       return { fingerprints: out, entries: [], parseError: `${error}; nothing is suppressed` };
     }
+    const format = (parsed as { content_fingerprint_format?: unknown }).content_fingerprint_format;
     return {
       fingerprints: out,
       entries,
+      ...(typeof format === 'string' ? { contentFormat: format } : {}),
       ...(warnings.length > 0 ? { parseError: warnings.join('; ') } : {}),
     };
   } catch {
@@ -259,6 +283,12 @@ export interface BaselineMatchContext {
    * finding came from, and nothing is re-read after the scan.
    */
   readBytes?: (file: string, source?: MatchSource, stage?: 2 | 3) => Buffer;
+  /**
+   * The run's content keys (memo and derivation cap). Defaults to a fresh
+   * one for this call. A value-bearing match the cap refused a key cannot be
+   * matched by a `vg-fp-v3` entry in this run and stays reported.
+   */
+  contentKeys?: ContentKeyRun;
 }
 
 /**
@@ -291,16 +321,23 @@ export function fileDigest(
  *  - an entry suppresses a match only if the match's current severity is no
  *    higher than the severity the entry recorded, and never when that severity
  *    was missing or unknown.
+ *
+ * Compatibility, for one minor release only: a value-bearing match that no
+ * `vg-fp-v3` entry suppresses is looked up again by the `vg-fp-v2` key an
+ * older release would have written for it, computed here in-process and
+ * never written out, under the same count and severity rules. Each match
+ * suppressed that way is counted in `legacySuppressed`, so the run can say
+ * the baseline should be regenerated with `vault-guard baseline --write`.
  */
 export function applyBaseline(
   results: FileScanResult[],
   baseline: { fingerprints: Set<string>; entries?: BaselineEntry[] | null },
   ctx: BaselineMatchContext,
-): { results: FileScanResult[]; suppressed: number } {
+): { results: FileScanResult[]; suppressed: number; legacySuppressed: number } {
   if (baseline.entries === null || baseline.entries === undefined) {
-    return filterResultsByBaseline(ctx.anchor, results, baseline.fingerprints);
+    return { ...filterResultsByBaseline(ctx.anchor, results, baseline.fingerprints), legacySuppressed: 0 };
   }
-  if (baseline.entries.length === 0) return { results, suppressed: 0 };
+  if (baseline.entries.length === 0) return { results, suppressed: 0, legacySuppressed: 0 };
 
   const byKey = new Map<string, Array<{ entry: BaselineEntry; left: number }>>();
   for (const entry of baseline.entries) {
@@ -319,24 +356,33 @@ export function applyBaseline(
     return digests.get(k) ?? null;
   };
 
+  const contentKeys = ctx.contentKeys ?? new ContentKeyRun();
   let suppressed = 0;
+  let legacySuppressed = 0;
   const out: FileScanResult[] = [];
   for (const r of results) {
     const kept: SecretMatch[] = [];
     for (const m of r.matches) {
       const valueBearing = ctx.isValueBearing(m.type);
-      const key = valueBearing
-        ? contentFingerprintForMatch(ctx.contentRoot, r.file, m)
-        : rootPositionalFingerprint(ctx.contentRoot, r.file, m);
-      const candidates = key === undefined ? undefined : byKey.get(key);
-      const slot = candidates?.find(
-        c =>
-          c.left > 0 &&
-          c.entry.severity !== null &&
-          SEVERITY_RANK[m.severity] <= SEVERITY_RANK[c.entry.severity] &&
-          (valueBearing ||
-            (c.entry.file_digest !== undefined && c.entry.file_digest === digestOf(r.file, m))),
+      const slotFor = (key: string | undefined) =>
+        (key === undefined ? undefined : byKey.get(key))?.find(
+          c =>
+            c.left > 0 &&
+            c.entry.severity !== null &&
+            SEVERITY_RANK[m.severity] <= SEVERITY_RANK[c.entry.severity] &&
+            (valueBearing ||
+              (c.entry.file_digest !== undefined && c.entry.file_digest === digestOf(r.file, m))),
+        );
+      let slot = slotFor(
+        valueBearing
+          ? contentFingerprintForMatch(ctx.contentRoot, r.file, m, contentKeys)
+          : rootPositionalFingerprint(ctx.contentRoot, r.file, m),
       );
+      if (!slot && valueBearing) {
+        // One-minor compatibility with a baseline written before vg-fp-v3.
+        slot = slotFor(legacyContentFingerprintForMatch(ctx.contentRoot, r.file, m));
+        if (slot) legacySuppressed++;
+      }
       if (slot) {
         slot.left--;
         suppressed++;
@@ -346,5 +392,5 @@ export function applyBaseline(
     }
     if (kept.length > 0) out.push({ file: r.file, matches: kept });
   }
-  return { results: out, suppressed };
+  return { results: out, suppressed, legacySuppressed };
 }

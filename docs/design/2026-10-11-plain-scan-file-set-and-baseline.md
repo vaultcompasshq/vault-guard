@@ -279,6 +279,12 @@ scanned at commit time. `file_set` is `index`.
 content_fingerprint = sha256("vg-fp-v2" NUL relpath NUL rule NUL sha256(raw match))
 ```
 
+Superseded: the content key is now `vg-fp-v3`, `scrypt(raw match, salt =
+"vg-fp-v3" NUL relpath NUL rule)`, because the form above let a low-entropy
+value be guessed at SHA-256 speed from a published key. A `vg-fp-v2` entry
+still matches for one minor release. See `packages/core/src/value-digest.ts`
+and the CHANGELOG.
+
 - **`relpath`** is relative to the repository root inside git, and to the
   scan anchor outside it. A baseline written from a subdirectory therefore
   still matches a root scan.

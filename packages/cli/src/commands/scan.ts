@@ -16,6 +16,10 @@ import {
   loadBaseline,
   BaselineRefusedError,
   applyBaseline,
+  BASELINE_OUTDATED_DETAIL,
+  primeContentFingerprints,
+  ContentKeyRun,
+  contentKeyCapDiagnostic,
   findGitEntryRoot,
   resolveFailOn,
   countBlockingMatches,
@@ -657,13 +661,30 @@ export async function scanCommand(
     const contentRoot = controls
       ? controls.repoRoot
       : resolveContentRoot(outputBase, staged);
-    const { results: afterBaseline, suppressed: baselineSuppressed } = applyBaseline(
+    // Content fingerprints are a deliberately slow KDF (vg-fp-v3). When this
+    // run will read them (a baseline with entries, or JSON or SARIF output),
+    // compute them up front, concurrently, rather than one at a time inside
+    // the synchronous readers below. Same values either way.
+    // One run-owned set of keys, bounded at CONTENT_KEY_DERIVATION_CAP
+    // derivations: content chooses how many findings there are, and a fork's
+    // pull request chooses the content.
+    const contentKeys = new ContentKeyRun();
+    if ((baselineLoad.entries?.length ?? 0) > 0 || format === 'json' || format === 'sarif') {
+      await primeContentFingerprints(contentRoot, results, contentKeys);
+    }
+    if (contentKeys.overCap > 0) diagnostics.push(contentKeyCapDiagnostic(contentKeys));
+    const {
+      results: afterBaseline,
+      suppressed: baselineSuppressed,
+      legacySuppressed: baselineLegacySuppressed,
+    } = applyBaseline(
       results,
       baselineLoad,
       {
         anchor: outputBase,
         contentRoot,
         isValueBearing: id => scanner.isValueBearing(id),
+        contentKeys,
         // A header-only entry's file digest is taken over the bytes the
         // finding came from, kept by the scan: the blob for a blob match, the
         // disk copy for a worktree match. Nothing is re-read after the scan.
@@ -675,6 +696,20 @@ export async function scanCommand(
         },
       },
     );
+    // A baseline written before vg-fp-v3 still matches for one minor release;
+    // the run says so on every surface, with the command that regenerates it.
+    if (baselineLegacySuppressed > 0) {
+      diagnostics.push({
+        code: 'baseline.outdated',
+        severity: 'warning',
+        ctx: {
+          path: baselineLoad.sourcePath ?? '',
+          legacy_format: 'vg-fp-v2',
+          matches: baselineLegacySuppressed,
+          detail: BASELINE_OUTDATED_DETAIL,
+        },
+      });
+    }
     // 2.5, step 3: a disk-copy header-only match whose unsuppressed blob twin
     // is reported is the same finding, reported once.
     results = dropHeaderOnlyTwins(afterBaseline);
@@ -832,7 +867,7 @@ export async function scanCommand(
       // the scan target when that sits outside the cwd); fingerprints are
       // computed from `cwd` and the original path, as before.
       process.stdout.write(
-        formatJson(results, { diagnostics, run, scanRoot: displayRoot, cwd: outputBase, contentRoot, trustBase }) +
+        formatJson(results, { diagnostics, run, scanRoot: displayRoot, cwd: outputBase, contentRoot, trustBase, contentKeys }) +
           '\n',
       );
       if (scanIncomplete) {
@@ -850,7 +885,7 @@ export async function scanCommand(
       // the right base there -- not the cwd, which a hook invoked from a
       // subdirectory would otherwise make the base for files above it.
       process.stdout.write(
-        formatSarif(results, { diagnostics, run, scanRoot: displayRoot, cwd: outputBase, contentRoot, trustBase }) +
+        formatSarif(results, { diagnostics, run, scanRoot: displayRoot, cwd: outputBase, contentRoot, trustBase, contentKeys }) +
           '\n',
       );
       if (scanIncomplete) {
@@ -928,6 +963,22 @@ export async function scanCommand(
           `${inlineSuppressed.count} by inline ignore ${inlineWord}${criticalClause}`,
       ),
     );
+    if (contentKeys.overCap > 0) {
+      console.log(
+        chalk.yellow(
+          `Content fingerprints capped: ${contentKeys.overCap} value-bearing finding(s) beyond the first ` +
+            `${contentKeys.cap} distinct ones got none; they are still reported and no baseline entry can hide them in this run.`,
+        ),
+      );
+    }
+    if (baselineLegacySuppressed > 0) {
+      console.log(
+        chalk.yellow(
+          `Baseline outdated: ${baselineLegacySuppressed} of those matched an entry in the old vg-fp-v2 format. ` +
+            BASELINE_OUTDATED_DETAIL,
+        ),
+      );
+    }
     // Text mode prints this only when non-zero, same as the lines below: a
     // clean summary is pinned byte for byte and reads at a glance. JSON and
     // SARIF carry placeholder_skips on every run, including zero.

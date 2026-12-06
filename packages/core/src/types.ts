@@ -1,3 +1,5 @@
+import type { MATCH_VALUE, MatchValue } from './value-digest';
+
 export interface SecretMatch {
   /** Pattern id (e.g. "anthropic", "aws-access"). */
   type: string;
@@ -13,12 +15,22 @@ export interface SecretMatch {
   matchLength: number;
   severity: 'critical' | 'high' | 'medium' | 'low';
   /**
-   * SHA-256 hex of the raw matched text, present only for a value-bearing rule
-   * (one whose match contains the secret rather than a fixed marker). It keys
-   * the baseline's content fingerprint. The raw value itself never leaves the
-   * scanner; only this digest does.
+   * In-process digest of the raw matched text, present only for a
+   * value-bearing rule (one whose match contains the secret rather than a
+   * fixed marker): an HMAC-SHA256 under a random key drawn once per process
+   * (see `value-digest.ts`). Equal values give equal digests within one
+   * process, so it is what matches are compared and deduplicated on. It is
+   * never written out and means nothing in another process; the published
+   * content fingerprint is derived from {@link SecretMatch[MATCH_VALUE]}.
    */
   valueDigest?: string;
+  /**
+   * The raw matched text of a value-bearing match, held so the published
+   * content fingerprint can be derived lazily. Symbol-keyed and wrapped, so
+   * JSON output, `util.inspect` and `console.log` never show it; it travels
+   * with the match through object spreads.
+   */
+  [MATCH_VALUE]?: MatchValue;
   /**
    * Which copy of the file the match came from: `index` (the staged blob),
    * `head` (the HEAD tree blob, pull-request mode), `worktree` (the copy on

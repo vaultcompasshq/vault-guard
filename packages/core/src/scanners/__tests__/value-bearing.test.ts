@@ -1,6 +1,9 @@
 import { createHash } from 'crypto';
 
+import { inspect } from 'util';
+
 import { SecretScanner, getBuiltinPatternDocEntries } from '../secret-scanner';
+import { MATCH_VALUE, MatchValue, processValueDigest } from '../../value-digest';
 
 /**
  * Header-only rules (T17, unit half).
@@ -36,12 +39,15 @@ describe('valueBearing on the rule table', () => {
     expect(scanner.isValueBearing('no-such-rule')).toBe(false);
   });
 
-  it('a value-bearing match carries the SHA-256 of the raw match, never the raw value', () => {
+  it('a value-bearing match carries the in-process HMAC of the raw match, never its SHA-256 or the raw value', () => {
     const token = ['ghp_', 'Zq8mW2xRb7nTd4vHs6yLc3pJf8gRu5eNa1vB'].join('');
     const [m] = new SecretScanner().scanContent(`const t = "${token}";\n`);
     expect(m.type).toBe('github-token');
-    expect(m.valueDigest).toBe(createHash('sha256').update(token, 'utf8').digest('hex'));
+    expect(m.valueDigest).toBe(processValueDigest(token));
+    expect(m.valueDigest).not.toBe(createHash('sha256').update(token, 'utf8').digest('hex'));
+    expect(m[MATCH_VALUE]).toBeInstanceOf(MatchValue);
     expect(JSON.stringify(m)).not.toContain(token);
+    expect(inspect(m, { depth: 5 })).not.toContain(token);
   });
 
   it('a header-only match carries no value digest', () => {
@@ -51,5 +57,6 @@ describe('valueBearing on the rule table', () => {
     const pem = matches.find(m => m.type === 'ssh-private-key');
     expect(pem).toBeDefined();
     expect(pem?.valueDigest).toBeUndefined();
+    expect(pem?.[MATCH_VALUE]).toBeUndefined();
   });
 });

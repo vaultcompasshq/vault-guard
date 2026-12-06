@@ -5,12 +5,15 @@ import {
   GitError,
   DiagnosticBus,
   BASELINE_FILENAME,
+  BASELINE_CONTENT_FORMAT,
   parseBaselineText,
   fileDigest,
   resolveFailOn,
   meetsFailThreshold,
   fingerprintForMatch,
   contentFingerprintForMatch,
+  legacyContentFingerprintForMatch,
+  primeContentFingerprints,
   contentRelPath,
   rootPositionalFingerprint,
   findGitEntryRoot,
@@ -337,15 +340,39 @@ export async function baselineCommand(target: string, options: BaselineOptions):
   // header-only one gets the root-relative positional key plus a digest of the
   // whole file, and is left OUT of the positional list so a 1.9.x runner, which
   // reads only that list, keeps showing it.
-  const entries = new Map<string, BaselineEntry & { positional: string[] }>();
+  // `legacy` is the vg-fp-v2 key an older release wrote for the same finding,
+  // used only to report an old entry as converted rather than dropped and
+  // re-added. It is never written.
+  const entries = new Map<string, BaselineEntry & { positional: string[]; legacy?: string }>();
   const fingerprints = new Set<string>();
+  // The content keys are a slow KDF (vg-fp-v3): compute them concurrently
+  // first, in a run bounded like a scan's. A write that hits the cap would
+  // leave findings with no key, so it writes nothing instead.
+  const contentKeys = await primeContentFingerprints(
+    root,
+    accepted.map(({ file, match }) => ({ file, matches: [match] })),
+  );
+  if (contentKeys.overCap > 0) {
+    console.error(
+      chalk.red('❌'),
+      chalk.white(
+        `baseline --write found more than ${contentKeys.cap} distinct value-bearing findings to accept ` +
+          `(${contentKeys.overCap} over), and each content key is a deliberately slow derivation. ` +
+          'A baseline that large is not reviewable: remove or ignore the data files that produce them ' +
+          '("ignore" in .vault-guard.json), or write the baseline for a narrower path. Nothing was written.',
+      ),
+    );
+    return COULD_NOT_RUN;
+  }
   for (const { file, match: m } of accepted) {
     const valueBearing = scanner.isValueBearing(m.type);
     const positional = fingerprintForMatch(cwd, file, m);
     let key: string | undefined;
     let digest: string | undefined;
+    let legacy: string | undefined;
     if (valueBearing) {
-      key = contentFingerprintForMatch(root, file, m);
+      key = contentFingerprintForMatch(root, file, m, contentKeys);
+      legacy = legacyContentFingerprintForMatch(root, file, m);
       // A demoted match stays OUT of the positional list, which has no
       // severity rule: a 1.9.x reader would otherwise suppress the same match
       // at its full severity. Its entries record is its only key (4.5).
@@ -376,6 +403,7 @@ export async function baselineCommand(target: string, options: BaselineOptions):
       count: 1,
       ...(digest !== undefined ? { file_digest: digest } : {}),
       positional: [positional],
+      ...(legacy !== undefined ? { legacy } : {}),
     });
   }
   const entryList = [...entries.values()].sort(
@@ -411,6 +439,25 @@ export async function baselineCommand(target: string, options: BaselineOptions):
       ? previous.entries.filter(e => !inScope(e.file))
       : [];
   if (scoped && previous) for (const p of previous.fingerprints) fingerprints.add(p);
+  // A scoped write copies the entries outside its path verbatim. If the file
+  // predates vg-fp-v3 those may be vg-fp-v2 keys, and copying them would keep
+  // a hash-speed key in a file this release wrote and marked as v3. Refuse
+  // until a full write has converted the whole file.
+  if (
+    options.write &&
+    previous?.contentFormat !== BASELINE_CONTENT_FORMAT &&
+    outsideScope.some(e => e.rule === undefined || scanner.isValueBearing(e.rule))
+  ) {
+    console.error(
+      chalk.red('❌'),
+      chalk.white(
+        `baseline --write ${scope} would keep entries outside that path in the old vg-fp-v2 format. ` +
+          'Run "vault-guard baseline --write" from the repository root first, to rewrite the whole file ' +
+          'in vg-fp-v3, then scope later writes to a path. Nothing was written.',
+      ),
+    );
+    return COULD_NOT_RUN;
+  }
 
   let kept = 0;
   let added = 0;
@@ -419,11 +466,18 @@ export async function baselineCommand(target: string, options: BaselineOptions):
   if (previous && previous.entries !== null) {
     const before = new Set(previous.entries.filter(e => inScope(e.file)).map(e => e.fingerprint));
     const after = new Set(entryList.map(e => e.fingerprint));
+    // An entry an older release wrote in the vg-fp-v2 format, for a finding
+    // still present, is rewritten in vg-fp-v3: converted, not dropped and added.
+    const legacyOf = new Map(entryList.map(e => [e.fingerprint, e.legacy]));
+    const convertedFrom = new Set<string>();
     for (const k of after) {
+      const legacyKey = legacyOf.get(k);
       if (before.has(k)) kept++;
+      else if (legacyKey !== undefined && before.has(legacyKey)) convertedFrom.add(legacyKey);
       else added++;
     }
-    for (const k of before) if (!after.has(k)) dropped++;
+    for (const k of before) if (!after.has(k) && !convertedFrom.has(k)) dropped++;
+    if (convertedFrom.size > 0) converted = convertedFrom.size;
   } else if (previous && previous.fingerprints.size > 0) {
     converted = 0;
     const seen = new Set<string>();
@@ -480,11 +534,15 @@ export async function baselineCommand(target: string, options: BaselineOptions):
   const doc = {
     version: 1 as const,
     comment: BASELINE_FILE_COMMENT,
+    // Every content entry below is vg-fp-v3 (a scoped write refuses to carry
+    // forward entries from a file without this marker).
+    content_fingerprint_format: BASELINE_CONTENT_FORMAT,
     fingerprints: [...fingerprints].sort(),
     entries: [
       ...entryList.map(e => {
         const out: Partial<typeof e> = { ...e };
         delete out.positional;
+        delete out.legacy;
         return out;
       }),
       ...outsideScope,
