@@ -45,14 +45,14 @@ importers:
         specifier: ^8.72.1
         version: 8.72.1(eslint@10.14.0)(typescript@5.9.3)
       '@vaultcompass/conductor':
-        specifier: 0.19.2
-        version: 0.19.2
+        specifier: 1.0.0
+        version: 1.0.0
       '@vaultcompass/dep-guard':
-        specifier: 0.21.0
-        version: 0.21.0
+        specifier: 0.22.1
+        version: 0.22.1
       '@vaultcompass/intent-guard':
-        specifier: 1.10.6
-        version: 1.10.6
+        specifier: 1.11.0
+        version: 1.11.0
       '@vaultcompass/vault-guard':
         specifier: 1.15.0
         version: 1.15.0
@@ -1168,32 +1168,32 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@vaultcompass/conductor@0.19.2':
-    resolution: {integrity: sha512-JD0oLzXmq0sIylkDq2fHjL8oIKklVXZNaJhNbd1rkiadIWKsN8/9V2B9ILWk6xPGxIH2y/Mwh+F34EKD9WITGA==}
+  '@vaultcompass/conductor@1.0.0':
+    resolution: {integrity: sha512-ogE/zNHBYLtuwjB+9jletTArCpxb2eJe1h4nAIMf7wFXNXvhr4RA8+WNdW3x3pIdCzTKXiK2jcrV8z3QktOtyA==}
     engines: {node: '>=22'}
     hasBin: true
 
-  '@vaultcompass/dep-guard-core@0.21.0':
-    resolution: {integrity: sha512-ehssbyj3cyA9ZGW929uoSB42kBlaAwKx9KIMGvu8lkf4Mh5Csqhq6udNWVsU6mCx7mBs4ujlfjXNd83yi7GXAQ==}
+  '@vaultcompass/dep-guard-core@0.22.1':
+    resolution: {integrity: sha512-2Cy//hNeBDZILnr9rNg41Cc4khDYv4Anc5nOu+lXJqsjAuj4M9mbmXsBCV0SRCBf1BDVxg8kxeDB9mOsuRMq4A==}
     engines: {node: '>=22'}
 
-  '@vaultcompass/dep-guard@0.21.0':
-    resolution: {integrity: sha512-7EjcndLZPVVimIgp8aMNSz7HCeTBvmzRKfrAesTPtQveQVht8jYaGPThOrtz6FXdC0qfs5hlfbsn0UWp4Ep9sA==}
+  '@vaultcompass/dep-guard@0.22.1':
+    resolution: {integrity: sha512-O3L+pLG0KOiJkzYqrz7XXIiEn+KWPOer1+QX3CAXRF8VgyXkqGwU1g+sBMaZpOu4/b1fWNRZTIBybU7T5TR4lw==}
     engines: {node: '>=22'}
     hasBin: true
 
-  '@vaultcompass/intent-guard-core@1.10.6':
-    resolution: {integrity: sha512-eguY2kCBLZPscCYSfPLt4LN/FEYfRSQE4JiPYZ+IKCGtIvOsIEvKFjdmP/NMpTzxjpGCflBiW2U+a1W/Y2wSOA==}
+  '@vaultcompass/intent-guard-core@1.11.0':
+    resolution: {integrity: sha512-OYXNfQdoLJGhs9xO28EkW+7NO/ADDr72Uk/AnNkeGCaDjsI0mWRmsx86r5nxzvfdY32qumx3yXAsopQpUFTU1g==}
 
-  '@vaultcompass/intent-guard-schema@1.10.6':
-    resolution: {integrity: sha512-seyN68/jeuefVGuq+PsEYCvkx7RiG6l2RK15LeiGQ+KPN3XbC/TVpDZEyI09Y9Uyv9NLimvK8J6Z7qK631F+ZQ==}
+  '@vaultcompass/intent-guard-schema@1.11.0':
+    resolution: {integrity: sha512-KawCDj9pHilgADVQPtPDQVtPNS52h3sWhtpmpcON8cVfMqVILO0iiwMajLTL2nlQu4tnWR1BpXpJ+HtOgzRh3Q==}
 
-  '@vaultcompass/intent-guard-skill@1.10.6':
-    resolution: {integrity: sha512-0I0O4/YNyL7XAP/m2a09hCUeyZ18Zh5TEh6SUuIIHCSFk7IhEv+c3ol8WB08UXSRz2S0UR5QYXUJOTlrr7zlEA==}
+  '@vaultcompass/intent-guard-skill@1.11.0':
+    resolution: {integrity: sha512-G/gCdaFAyco6GhMJ5Jnv0qITpryaXizKHr8uu1RVvQLjKmixI0F8+ewZ3MPnKOyt1jWxd8wtgT9vZB3pTKIvZQ==}
     hasBin: true
 
-  '@vaultcompass/intent-guard@1.10.6':
-    resolution: {integrity: sha512-kCWV12fTct3ZKJJxECLV+OQ6QY/BlqbMvfycBSQ8Co+1wwa+fUWm3Tkl+vnMiEUn4fAFliieMN2EIphkHCdAAg==}
+  '@vaultcompass/intent-guard@1.11.0':
+    resolution: {integrity: sha512-0+TyFugs91KGAFmLrP4Yd5fMnkzdLyuHt7Imu8xWSEO8rmieSctczweehg9p6eCeSz+9kv8gCZjBayAe4dbVWw==}
     hasBin: true
 
   '@vaultcompass/vault-guard-core@1.15.0':
@@ -3650,41 +3650,41 @@ snapshots:
   '@unrs/resolver-binding-win32-x64-msvc@1.12.2':
     optional: true
 
-  '@vaultcompass/conductor@0.19.2':
+  '@vaultcompass/conductor@1.0.0':
     dependencies:
       ajv: 8.20.0
       commander: 12.1.0
       yaml: 2.9.1
 
-  '@vaultcompass/dep-guard-core@0.21.0':
+  '@vaultcompass/dep-guard-core@0.22.1':
     dependencies:
       smol-toml: 1.9.1
       yaml: 2.9.1
 
-  '@vaultcompass/dep-guard@0.21.0':
+  '@vaultcompass/dep-guard@0.22.1':
     dependencies:
-      '@vaultcompass/dep-guard-core': 0.21.0
+      '@vaultcompass/dep-guard-core': 0.22.1
       commander: 12.1.0
 
-  '@vaultcompass/intent-guard-core@1.10.6':
+  '@vaultcompass/intent-guard-core@1.11.0':
     dependencies:
-      '@vaultcompass/intent-guard-schema': 1.10.6
+      '@vaultcompass/intent-guard-schema': 1.11.0
       yaml: 2.9.1
 
-  '@vaultcompass/intent-guard-schema@1.10.6':
+  '@vaultcompass/intent-guard-schema@1.11.0':
     dependencies:
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
 
-  '@vaultcompass/intent-guard-skill@1.10.6':
+  '@vaultcompass/intent-guard-skill@1.11.0':
     dependencies:
-      '@vaultcompass/intent-guard-core': 1.10.6
-      '@vaultcompass/intent-guard-schema': 1.10.6
+      '@vaultcompass/intent-guard-core': 1.11.0
+      '@vaultcompass/intent-guard-schema': 1.11.0
       yaml: 2.9.1
 
-  '@vaultcompass/intent-guard@1.10.6':
+  '@vaultcompass/intent-guard@1.11.0':
     dependencies:
-      '@vaultcompass/intent-guard-skill': 1.10.6
+      '@vaultcompass/intent-guard-skill': 1.11.0
 
   '@vaultcompass/vault-guard-core@1.15.0':
     dependencies:
