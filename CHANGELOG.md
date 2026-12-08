@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.0. The conductor, dep-guard and intent-guard pins are unchanged.
+
 ## [1.15.0] - 2026-12-08
 
 A minor release, and a security release. The `file_digest` that a committed
