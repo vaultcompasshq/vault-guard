@@ -5,6 +5,7 @@ import * as path from 'path';
 
 import { scanCommand } from '../../commands/scan';
 import { baselineCommand } from '../../commands/baseline';
+import { fileDigestV2 } from '@vaultcompass/vault-guard-core';
 import {
   AWS_KEY,
   AWS_KEY_2,
@@ -641,7 +642,9 @@ describe('tracked content comes from git blobs', () => {
       entries: Array<{ rule: string; file_digest?: string }>;
     };
     const pem = doc.entries.find(e => e.rule === 'ssh-private-key');
-    expect(pem?.file_digest).toBe(sha256(fs.readFileSync(path.join(dir, 'keys/id.pem'))));
+    // vg-fd-v2 (scrypt), over the same bytes; never their plain SHA-256.
+    expect(pem?.file_digest).toBe(fileDigestV2('keys/id.pem', fs.readFileSync(path.join(dir, 'keys/id.pem'))));
+    expect(pem?.file_digest).not.toBe(sha256(fs.readFileSync(path.join(dir, 'keys/id.pem'))));
   });
 
   itPosix('U10: a header-only entry written on a CRLF checkout matches on the next scan', async () => {
@@ -665,8 +668,9 @@ describe('tracked content comes from git blobs', () => {
       entries: Array<{ rule: string; file_digest?: string }>;
     };
     const pem = doc.entries.find(e => e.rule === 'ssh-private-key');
-    expect(pem?.file_digest).toBe(sha256(blob));
-    expect(pem?.file_digest).not.toBe(sha256(disk));
+    expect(pem?.file_digest).toBe(fileDigestV2('keys.ts', blob));
+    expect(pem?.file_digest).not.toBe(fileDigestV2('keys.ts', disk));
+    expect(pem?.file_digest).not.toBe(sha256(blob));
     const r = await capture(() => scanCommand('.', 'json', false));
     expect(r.code).toBe(0);
     expect(parse(r.stdout).run.baseline_suppressed).toBe(2);

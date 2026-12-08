@@ -13,21 +13,24 @@ import {
 import {
   fingerprintForMatch,
   contentFingerprintForMatch,
+  contentRelPath,
   legacyContentFingerprintForMatch,
   rootPositionalFingerprint,
 } from './match-fingerprint';
-import { ContentKeyRun } from './value-digest';
+import { ContentKeyRun, legacyFileDigestSha256 } from './value-digest';
 
 /** Default baseline filename (same discovery walk as `.vault-guard.json`). */
 export const BASELINE_FILENAME = '.vault-guard.baseline.json';
 
 /**
- * What a run says when a baseline entry matched only in the `vg-fp-v2`
- * format (see {@link applyBaseline}). Shared by the text line and the
- * `baseline.outdated` diagnostic.
+ * What a run says when a baseline entry matched only in an old format: a
+ * `vg-fp-v2` content key, or a plain SHA-256 `file_digest` (see
+ * {@link applyBaseline}). Shared by the text line and the `baseline.outdated`
+ * diagnostic.
  */
 export const BASELINE_OUTDATED_DETAIL =
-  'Entries in that format are accepted until the next minor release only. Regenerate the file with ' +
+  'Entries in that format are honoured throughout 1.15.x and dropped no earlier than 1.16.0. ' +
+  'Regenerate the file with ' +
   '"vault-guard baseline --write" from the repository root and commit it through review.';
 
 export interface BaselineFileV1 {
@@ -49,11 +52,14 @@ function isBaselineSeverity(v: unknown): v is BaselineSeverity {
  *
  * For a value-bearing rule `fingerprint` is the content fingerprint
  * (`vg-fp-v3`; an entry an older release wrote holds the `vg-fp-v2` form,
- * which the reader still accepts for one minor release, see
+ * which the reader still accepts throughout 1.15.x, dropped no earlier than
+ * 1.16.0, see
  * {@link applyBaseline}). For a header-only rule it is the positional fingerprint taken
- * relative to the content root, and `file_digest` (SHA-256 over the file's raw
- * bytes) must match too. Which of the two applies is decided by the CURRENT
- * rule table at read time, never by the entry's shape.
+ * relative to the content root, and `file_digest` (`vg-fd-v2`, a scrypt digest
+ * of the file's raw bytes; an entry an older release wrote holds their plain
+ * SHA-256, accepted for the same window) must match too. Which of
+ * the two applies is decided by the CURRENT rule table at read time, never by
+ * the entry's shape.
  */
 export interface BaselineEntry {
   fingerprint: string;
@@ -89,6 +95,14 @@ export interface LoadBaselineOutcome {
  */
 export const BASELINE_CONTENT_FORMAT = 'vg-fp-v3';
 
+/**
+ * The value of a baseline's top-level `file_digest_format` field when every
+ * `file_digest` in it is `vg-fd-v2`. Written by `baseline --write` from the
+ * release that introduced the slow file digest; a file without it may hold
+ * plain SHA-256 digests.
+ */
+export const BASELINE_FILE_DIGEST_FORMAT = 'vg-fd-v2';
+
 /** The parsed form of one baseline document. */
 export interface ParsedBaseline {
   fingerprints: Set<string>;
@@ -96,6 +110,8 @@ export interface ParsedBaseline {
   parseError?: string;
   /** The top-level `content_fingerprint_format` string, when present. */
   contentFormat?: string;
+  /** The top-level `file_digest_format` string, when present. */
+  fileDigestFormat?: string;
 }
 
 /**
@@ -183,10 +199,12 @@ export function parseBaselineText(raw: string): ParsedBaseline {
       return { fingerprints: out, entries: [], parseError: `${error}; nothing is suppressed` };
     }
     const format = (parsed as { content_fingerprint_format?: unknown }).content_fingerprint_format;
+    const digestFormat = (parsed as { file_digest_format?: unknown }).file_digest_format;
     return {
       fingerprints: out,
       entries,
       ...(typeof format === 'string' ? { contentFormat: format } : {}),
+      ...(typeof digestFormat === 'string' ? { fileDigestFormat: digestFormat } : {}),
       ...(warnings.length > 0 ? { parseError: warnings.join('; ') } : {}),
     };
   } catch {
@@ -286,7 +304,9 @@ export interface BaselineMatchContext {
   /**
    * The run's content keys (memo and derivation cap). Defaults to a fresh
    * one for this call. A value-bearing match the cap refused a key cannot be
-   * matched by a `vg-fp-v3` entry in this run and stays reported.
+   * matched by a `vg-fp-v3` entry in this run and stays reported; the same
+   * holds for a header-only match whose file the cap refused a `vg-fd-v2`
+   * digest.
    */
   contentKeys?: ContentKeyRun;
 }
@@ -294,6 +314,13 @@ export interface BaselineMatchContext {
 /**
  * SHA-256 hex over a file's raw bytes (no line-ending or encoding
  * normalisation), or null when they cannot be read.
+ *
+ * @deprecated Returns a plain SHA-256 of the bytes, which is NOT the
+ * `file_digest` a baseline holds any more: vault-guard no longer writes this
+ * form anywhere, and a baseline entry's digest is now `vg-fd-v2` (scrypt,
+ * see `fileDigestV2`). Use the baseline writer (`vault-guard baseline
+ * --write`) to produce baseline entries. Kept, unchanged, so that removing a
+ * public export is not a break inside 1.x; nothing inside vault-guard calls it.
  */
 export function fileDigest(
   file: string,
@@ -315,29 +342,46 @@ export function fileDigest(
  *  - a value-bearing match is looked up by its content fingerprint;
  *  - a match from a rule that is not value-bearing (by the current table) is
  *    looked up by its root-relative positional fingerprint, and the entry must
- *    also carry a `file_digest` equal to the digest of the file's raw bytes
- *    now. An entry without one suppresses nothing;
+ *    also carry a `file_digest` equal to the `vg-fd-v2` digest of the file's
+ *    raw bytes now (no line-ending or encoding normalisation), derived within
+ *    the run's cap, once per file copy. An entry without one suppresses
+ *    nothing, and so does any entry for a file whose bytes cannot be read;
  *  - an entry suppresses at most `count` matches;
  *  - an entry suppresses a match only if the match's current severity is no
  *    higher than the severity the entry recorded, and never when that severity
  *    was missing or unknown.
  *
- * Compatibility, for one minor release only: a value-bearing match that no
+ * Compatibility, throughout 1.15.x and dropped no earlier than 1.16.0: a
+ * value-bearing match that no
  * `vg-fp-v3` entry suppresses is looked up again by the `vg-fp-v2` key an
  * older release would have written for it, computed here in-process and
- * never written out, under the same count and severity rules. Each match
- * suppressed that way is counted in `legacySuppressed`, so the run can say
- * the baseline should be regenerated with `vault-guard baseline --write`.
+ * never written out, under the same count and severity rules. Likewise a
+ * header-only match that no `vg-fd-v2` entry suppresses is tried against the
+ * plain SHA-256 of the file's bytes, the `file_digest` an older release
+ * wrote. Each match suppressed either way is counted in `legacySuppressed`
+ * (and the second kind also in `legacyFileDigestSuppressed`), so the run can
+ * say the baseline should be regenerated with `vault-guard baseline --write`.
+ *
+ * Neither old form is a slow derivation, so the run's cap does not apply to
+ * it: a finding the cap refused a slow key can still be matched by an entry
+ * in an old form. Such an entry has the authority of every other entry of
+ * the same baseline.
  */
 export function applyBaseline(
   results: FileScanResult[],
   baseline: { fingerprints: Set<string>; entries?: BaselineEntry[] | null },
   ctx: BaselineMatchContext,
-): { results: FileScanResult[]; suppressed: number; legacySuppressed: number } {
+): { results: FileScanResult[]; suppressed: number; legacySuppressed: number; legacyFileDigestSuppressed: number } {
   if (baseline.entries === null || baseline.entries === undefined) {
-    return { ...filterResultsByBaseline(ctx.anchor, results, baseline.fingerprints), legacySuppressed: 0 };
+    return {
+      ...filterResultsByBaseline(ctx.anchor, results, baseline.fingerprints),
+      legacySuppressed: 0,
+      legacyFileDigestSuppressed: 0,
+    };
   }
-  if (baseline.entries.length === 0) return { results, suppressed: 0, legacySuppressed: 0 };
+  if (baseline.entries.length === 0) {
+    return { results, suppressed: 0, legacySuppressed: 0, legacyFileDigestSuppressed: 0 };
+  }
 
   const byKey = new Map<string, Array<{ entry: BaselineEntry; left: number }>>();
   for (const entry of baseline.entries) {
@@ -345,43 +389,76 @@ export function applyBaseline(
     list.push({ entry, left: entry.count });
     byKey.set(entry.fingerprint, list);
   }
-  // Keyed by path AND source, so a blob and its disk copy never share a digest.
+  const contentKeys = ctx.contentKeys ?? new ContentKeyRun();
+  // The bytes of one copy of a file, or null when they cannot be read.
+  const bytesOf = (file: string, m: SecretMatch): Buffer | null => {
+    try {
+      return ctx.readBytes ? ctx.readBytes(file, m.source, m.stage) : fs.readFileSync(file);
+    } catch {
+      return null;
+    }
+  };
+  // Both keyed by path AND source, so a blob and its disk copy never share a
+  // digest. Each is computed only when an entry at the finding's position
+  // carries a file_digest to compare with, and then once per file copy.
+  const copyKey = (file: string, m: SecretMatch): string => `${file}\0${m.source ?? 'file'}\0${m.stage ?? ''}`;
   const digests = new Map<string, string | null>();
   const digestOf = (file: string, m: SecretMatch): string | null => {
-    const k = `${file}\0${m.source ?? 'file'}\0${m.stage ?? ''}`;
+    const k = copyKey(file, m);
     if (!digests.has(k)) {
-      const read = ctx.readBytes;
-      digests.set(k, fileDigest(file, read ? f => read(f, m.source, m.stage) : undefined));
+      const bytes = bytesOf(file, m);
+      // Undefined past the run's cap: the entry then cannot match.
+      digests.set(k, bytes === null ? null : (contentKeys.fileDigest(contentRelPath(file, ctx.contentRoot), bytes) ?? null));
     }
     return digests.get(k) ?? null;
   };
+  const legacyDigests = new Map<string, string | null>();
+  const legacyDigestOf = (file: string, m: SecretMatch): string | null => {
+    const k = copyKey(file, m);
+    if (!legacyDigests.has(k)) {
+      const bytes = bytesOf(file, m);
+      legacyDigests.set(k, bytes === null ? null : legacyFileDigestSha256(bytes));
+    }
+    return legacyDigests.get(k) ?? null;
+  };
 
-  const contentKeys = ctx.contentKeys ?? new ContentKeyRun();
   let suppressed = 0;
   let legacySuppressed = 0;
+  let legacyFileDigestSuppressed = 0;
   const out: FileScanResult[] = [];
   for (const r of results) {
     const kept: SecretMatch[] = [];
     for (const m of r.matches) {
       const valueBearing = ctx.isValueBearing(m.type);
-      const slotFor = (key: string | undefined) =>
+      const slotFor = (
+        key: string | undefined,
+        fileDigestNow: (file: string, m: SecretMatch) => string | null = digestOf,
+      ) =>
         (key === undefined ? undefined : byKey.get(key))?.find(
           c =>
             c.left > 0 &&
             c.entry.severity !== null &&
             SEVERITY_RANK[m.severity] <= SEVERITY_RANK[c.entry.severity] &&
             (valueBearing ||
-              (c.entry.file_digest !== undefined && c.entry.file_digest === digestOf(r.file, m))),
+              (c.entry.file_digest !== undefined && c.entry.file_digest === fileDigestNow(r.file, m))),
         );
+      const positional = valueBearing ? undefined : rootPositionalFingerprint(ctx.contentRoot, r.file, m);
       let slot = slotFor(
-        valueBearing
-          ? contentFingerprintForMatch(ctx.contentRoot, r.file, m, contentKeys)
-          : rootPositionalFingerprint(ctx.contentRoot, r.file, m),
+        valueBearing ? contentFingerprintForMatch(ctx.contentRoot, r.file, m, contentKeys) : positional,
       );
       if (!slot && valueBearing) {
-        // One-minor compatibility with a baseline written before vg-fp-v3.
+        // Compatibility with a baseline written before vg-fp-v3 (throughout
+        // 1.15.x, dropped no earlier than 1.16.0).
         slot = slotFor(legacyContentFingerprintForMatch(ctx.contentRoot, r.file, m));
         if (slot) legacySuppressed++;
+      }
+      if (!slot && !valueBearing) {
+        // The same window for a file_digest written before vg-fd-v2.
+        slot = slotFor(positional, legacyDigestOf);
+        if (slot) {
+          legacySuppressed++;
+          legacyFileDigestSuppressed++;
+        }
       }
       if (slot) {
         slot.left--;
@@ -392,5 +469,5 @@ export function applyBaseline(
     }
     if (kept.length > 0) out.push({ file: r.file, matches: kept });
   }
-  return { results: out, suppressed, legacySuppressed };
+  return { results: out, suppressed, legacySuppressed, legacyFileDigestSuppressed };
 }

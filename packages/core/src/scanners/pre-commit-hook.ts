@@ -82,13 +82,13 @@ const RELEASED_SCRIPT_SHA256: readonly string[] = [
   '3ffb98c516a789b39ec54036a3774e5f245e0438c66ef8737b56bfbcc635a4e3',
   // native, 1.4.6 to 1.8.1
   '4c1c2dc8935e4845ead584ff695600b2f36489648859abe82ab862fb7bff4b55',
-  // native, 1.9.0 to 1.13.1
+  // native, 1.9.0 to 1.14.0
   'ac7d22b5b6d5db2991ef91198fbc1c0e3d92fc656868d3d88a653c99abcd3d15',
   // husky, 1.0.0 to 1.4.3
   'a22adc057011bfd5c78fd6f97890f056361c8d507b3e6a9822ab9750f1e81840',
   // husky, 1.4.4 to 1.4.5
   'a562b7f801f2b1a4b2134789b7c66775ea09f017fadaf257750cff848578f466',
-  // husky, 1.4.6 to 1.13.1
+  // husky, 1.4.6 to 1.14.0
   '3e3cba67d78e085b19d1d4127dd9858afe4ec5626c21a730d8eac52279557316',
 ];
 
@@ -278,6 +278,28 @@ function codeOnly(line: string): string {
 }
 
 /**
+ * What every POSIX template prints, as its LAST line, when the scan did not
+ * run at all. Two cases. `vault-guard` is not on the PATH. Or it is, and the
+ * status is not one of the scanner's own (0 clean, 1 findings, 2 could not
+ * complete): 127 when the shebang's `node` is missing, which is the normal
+ * state of a shell that gets node from a version manager it did not load
+ * (an agent's shell, a GUI git client), 126 when the file cannot be executed,
+ * 128 + n when it died on a signal. Nothing was examined in either case, so
+ * the line never says secrets were detected and never offers the bypass
+ * flag: the last line is what a person or an agent acts on, and bypassing a
+ * check that never ran is not the remedy (audit 2026-12-08, M1).
+ *
+ * Shell text: each is the argument of an `echo`, inside double quotes.
+ */
+const COULD_NOT_RUN_NOT_FOUND =
+  'vault-guard: the scan could not run (vault-guard is not on the PATH of the shell that ran git), ' +
+  'so nothing was checked. Likely fix: install it (npm i -g @vaultcompass/vault-guard) or put it on that PATH, ' +
+  'then commit again.';
+const couldNotRunStatus = (statusVar: string): string =>
+  `vault-guard: the scan could not run (exit status $${statusVar}), so nothing was checked. ` +
+  'Likely fix: make sure node and vault-guard are on the PATH of the shell that ran git, then commit again.';
+
+/**
  * The stanza added to a foreign native hook. It is placed right after the
  * shebang (see mergeStanza), so it runs before the foreign hook's own
  * commands and a trailing `exit 0` or `exec` there cannot skip it. On success
@@ -293,14 +315,18 @@ if command -v vault-guard >/dev/null 2>&1; then
     if [ "$vault_guard_status" -eq 2 ]; then
       echo "❌ COMMIT BLOCKED: vault-guard could not complete the scan"
       echo "   See the message above for what went unexamined. This commit has not been checked."
-    else
+    elif [ "$vault_guard_status" -eq 1 ]; then
       echo "❌ COMMIT BLOCKED: secrets detected in staged files"
       echo "💡 Fix or unstage, then retry. Emergency bypass (discouraged): git commit --no-verify"
+    else
+      echo "❌ COMMIT BLOCKED: vault-guard could not run"
+      echo "${couldNotRunStatus('vault_guard_status')}"
     fi
     exit 1
   fi
 else
-  echo "❌ vault-guard: command not found (install: npm i -g @vaultcompass/vault-guard)"
+  echo "❌ COMMIT BLOCKED: vault-guard: command not found"
+  echo "${COULD_NOT_RUN_NOT_FOUND}"
   exit 1
 fi
 ${STANZA_END}
@@ -331,7 +357,7 @@ function mergeStanza(text: string): string {
  * below); when the stanza changes in a release, its old hash stays here.
  */
 const RELEASED_STANZA_SHA256: readonly string[] = [
-  // native 1.13.1 to 1.13.2, and husky 1.13.2 (1.13.1 husky appended LEGACY_HUSKY_APPEND instead)
+  // native 1.13.1 to 1.14.0, and husky 1.13.2 to 1.14.0 (1.13.1 husky appended LEGACY_HUSKY_APPEND instead)
   'bf29511d37d34ceb01ffd8c8a003b80453e9a1a801af5eab6557efc5993e08b3',
 ];
 
@@ -481,7 +507,8 @@ if [ ! -t 0 ]; then
 fi
 
 if ! command -v vault-guard >/dev/null 2>&1; then
-  echo "❌ vault-guard: command not found (install: npm i -g @vaultcompass/vault-guard)"
+  echo "❌ COMMIT BLOCKED: vault-guard: command not found"
+  echo "${COULD_NOT_RUN_NOT_FOUND}"
   exit 1
 fi
 
@@ -508,8 +535,16 @@ if [ "$status" -eq 2 ]; then
   exit 1
 fi
 
-echo "❌ COMMIT BLOCKED: secrets detected in staged files"
-echo "💡 Fix or unstage, then retry. Emergency bypass (discouraged): git commit --no-verify"
+if [ "$status" -eq 1 ]; then
+  echo "❌ COMMIT BLOCKED: secrets detected in staged files"
+  echo "💡 Fix or unstage, then retry. Emergency bypass (discouraged): git commit --no-verify"
+  exit 1
+fi
+
+# Any other status (126, 127, a signal) is not the scanner's: it never ran.
+# Still blocked, and said as what it is, with no bypass hint.
+echo "❌ COMMIT BLOCKED: vault-guard could not run"
+echo "${couldNotRunStatus('status')}"
 exit 1
 `;
 
@@ -554,7 +589,8 @@ if [ -f "$(dirname "$0")/_/husky.sh" ]; then
 fi
 
 if ! command -v vault-guard >/dev/null 2>&1; then
-  echo "❌ vault-guard: command not found (install: npm i -g @vaultcompass/vault-guard)"
+  echo "❌ COMMIT BLOCKED: vault-guard: command not found"
+  echo "${COULD_NOT_RUN_NOT_FOUND}"
   exit 1
 fi
 
@@ -572,10 +608,19 @@ if [ "$status" -eq 2 ]; then
   exit 1
 fi
 
-if [ "$status" -ne 0 ]; then
+if [ "$status" -eq 1 ]; then
   echo ""
   echo "❌ COMMIT BLOCKED: secrets detected in staged files"
   echo "💡 git commit --no-verify to bypass (discouraged)"
+  exit 1
+fi
+
+if [ "$status" -ne 0 ]; then
+  # Any other status (126, 127, a signal) is not the scanner's: it never ran.
+  # Still blocked, and said as what it is, with no bypass hint.
+  echo ""
+  echo "❌ COMMIT BLOCKED: vault-guard could not run"
+  echo "${couldNotRunStatus('status')}"
   exit 1
 fi
 echo "✅ vault-guard: no secrets in staged files"

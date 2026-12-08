@@ -68,6 +68,49 @@ function driveCommitWithStub(
   }
 }
 
+/**
+ * A PATH that holds only what the hook templates and git need (git, dirname, sh)
+ * plus the directory of the stub, and no node: the shell an agent or a GUI
+ * client commits from when node comes from a version manager.
+ */
+function hermeticBin(binDir: string): void {
+  for (const tool of ['git', 'dirname', 'sh']) {
+    const real = execSync(`command -v ${tool}`, { shell: '/bin/sh' }).toString('utf-8').trim();
+    fs.symlinkSync(real, path.join(binDir, tool));
+  }
+}
+
+/**
+ * Drives a real commit of a clean file with `stubBody` as the `vault-guard`
+ * on a PATH that has no node on it (or, with `stubBody` null, no vault-guard
+ * either), and returns the outcome with the output split into lines.
+ */
+function driveCommitOnBarePath(
+  dir: string,
+  stubBody: string | null,
+): { committed: boolean; output: string; lines: string[] } {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-bare-bin-'));
+  try {
+    hermeticBin(binDir);
+    if (stubBody !== null) {
+      const stub = path.join(binDir, 'vault-guard');
+      fs.writeFileSync(stub, stubBody);
+      fs.chmodSync(stub, 0o755);
+    }
+    fs.writeFileSync(path.join(dir, 'clean.txt'), `nothing secret ${Date.now()} ${Math.random()}\n`);
+    execSync('git add -A', { cwd: dir, stdio: 'ignore' });
+    const r = spawnSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'clean change'],
+      { cwd: dir, env: { PATH: binDir, HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null' }, encoding: 'utf-8' },
+    );
+    const output = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    return { committed: r.status === 0, output, lines: output.split('\n').filter(l => l.trim() !== '') };
+  } finally {
+    fs.rmSync(binDir, { recursive: true, force: true });
+  }
+}
+
 describe('PreCommitHook', () => {
   let preCommitHook: PreCommitHook;
   let testDir: string;
@@ -2103,6 +2146,96 @@ describe('PreCommitHook', () => {
         const { committed } = driveCommitWithStub(testDir, 0);
 
         expect(committed).toBe(true);
+      });
+    });
+
+    /**
+     * Audit 2026-12-08, M1. A status other than 0, 1 and 2 is the shell or
+     * the kernel speaking, not the scanner: 127 when `vault-guard` is on PATH
+     * and `node` is not (the shebang fails), 126 when it cannot be executed,
+     * 128 + n when it died on a signal. The hook still blocks, and its last
+     * line says the scan could not run, never that secrets were detected.
+     */
+    describe.each([
+      ['native', () => preCommitHook.install({ manager: 'native' })],
+      ['husky', () => preCommitHook.install({ manager: 'husky' })],
+      [
+        'stanza',
+        () => {
+          fs.mkdirSync(hooksDir, { recursive: true });
+          fs.writeFileSync(hookPath, '#!/bin/sh\necho "team hook ran"\n', { mode: 0o755 });
+          return preCommitHook.install({ manager: 'native' });
+        },
+      ],
+    ] as const)('%s template, when the scanner could not run at all', (manager, install) => {
+      beforeEach(() => {
+        setUpRepo();
+        if (manager === 'husky') {
+          fs.mkdirSync(path.join(testDir, '.husky'), { recursive: true });
+          execSync('git config --local core.hooksPath .husky', { cwd: testDir, stdio: 'ignore' });
+        }
+        expect(install().success).toBe(true);
+      });
+
+      const lastLine = (lines: string[]): string => lines[lines.length - 1] ?? '';
+
+      const expectCouldNotRun = (r: { committed: boolean; output: string; lines: string[] }, status: number): void => {
+        expect(r.committed).toBe(false);
+        expect(r.output).not.toMatch(/secrets detected/i);
+        expect(r.output).not.toContain('--no-verify');
+        expect(lastLine(r.lines)).toMatch(/the scan could not run/);
+        expect(lastLine(r.lines)).toMatch(/nothing was checked/);
+        expect(lastLine(r.lines)).toContain(`exit status ${status}`);
+        expect(lastLine(r.lines)).toMatch(/node and vault-guard are on the PATH of the shell that ran git/);
+      };
+
+      it('vault-guard on PATH but no node (status 127): blocks a clean commit and says the scan could not run', () => {
+        const r = driveCommitOnBarePath(testDir, '#!/usr/bin/env node\nprocess.exit(0);\n');
+
+        expectCouldNotRun(r, 127);
+      });
+
+      it.each([
+        [126, 'exit 126'],
+        [3, 'exit 3'],
+        [143, 'kill -TERM $$'],
+      ])('status %i (%s): blocks and says the scan could not run, with the status', (status, body) => {
+        const r = driveCommitOnBarePath(testDir, `#!/bin/sh\n${body}\n`);
+
+        expectCouldNotRun(r, status);
+      });
+
+      it('status 1 is still findings, with the existing message', () => {
+        const r = driveCommitOnBarePath(testDir, '#!/bin/sh\nexit 1\n');
+
+        expect(r.committed).toBe(false);
+        expect(r.output).toMatch(/COMMIT BLOCKED: secrets detected in staged files/);
+        expect(r.output).toContain('--no-verify');
+        expect(r.output).not.toMatch(/could not run/);
+      });
+
+      it('status 2 keeps its meaning: the scan could not complete, and no bypass hint', () => {
+        const r = driveCommitOnBarePath(testDir, '#!/bin/sh\nexit 2\n');
+
+        expect(r.committed).toBe(false);
+        expect(r.output).toMatch(/could not complete the scan/);
+        expect(r.output).not.toMatch(/secrets detected/i);
+        expect(r.output).not.toContain('--no-verify');
+      });
+
+      it('status 0 lets the commit through', () => {
+        expect(driveCommitOnBarePath(testDir, '#!/bin/sh\nexit 0\n').committed).toBe(true);
+      });
+
+      it('vault-guard not on PATH: blocks, and the last line has the same shape and no bypass hint', () => {
+        const r = driveCommitOnBarePath(testDir, null);
+
+        expect(r.committed).toBe(false);
+        expect(r.output).not.toMatch(/secrets detected/i);
+        expect(r.output).not.toContain('--no-verify');
+        expect(lastLine(r.lines)).toMatch(/the scan could not run/);
+        expect(lastLine(r.lines)).toMatch(/nothing was checked/);
+        expect(lastLine(r.lines)).toMatch(/vault-guard is not on the PATH of the shell that ran git/);
       });
     });
 

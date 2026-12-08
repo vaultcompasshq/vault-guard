@@ -6,8 +6,9 @@ import {
   DiagnosticBus,
   BASELINE_FILENAME,
   BASELINE_CONTENT_FORMAT,
+  BASELINE_FILE_DIGEST_FORMAT,
   parseBaselineText,
-  fileDigest,
+  legacyFileDigestSha256,
   resolveFailOn,
   meetsFailThreshold,
   fingerprintForMatch,
@@ -79,9 +80,9 @@ export const BASELINE_FILE_COMMENT =
   'Written by vault-guard baseline --write; review changes to this file like code. ' +
   'vault-guard 1.10 and later match on "entries" only; "fingerprints" is the positional ' +
   'list older versions read. An entry with "file_digest" (a rule that matches a fixed ' +
-  'marker, such as a private key header) also requires the SHA-256 of the file raw bytes ' +
-  'to be unchanged, so any byte change, including LF versus CRLF line endings, makes it ' +
-  'stop matching.';
+  'marker, such as a private key header) also requires that digest of the file raw bytes ' +
+  '(vg-fd-v2, scrypt) to be unchanged, so any byte change, including LF versus CRLF line ' +
+  'endings, makes it stop matching.';
 
 /** The refusal `baseline --write` prints for a link or non-regular file at its output path. */
 function writerRefusal(outPath: string, what: 'symlink' | 'not-a-file'): string {
@@ -341,9 +342,13 @@ export async function baselineCommand(target: string, options: BaselineOptions):
   // whole file, and is left OUT of the positional list so a 1.9.x runner, which
   // reads only that list, keeps showing it.
   // `legacy` is the vg-fp-v2 key an older release wrote for the same finding,
-  // used only to report an old entry as converted rather than dropped and
-  // re-added. It is never written.
-  const entries = new Map<string, BaselineEntry & { positional: string[]; legacy?: string }>();
+  // and `legacyDigest` the plain SHA-256 file digest it wrote for a
+  // header-only one. Both are used only to report an old entry as converted
+  // rather than kept or dropped and re-added. Neither is ever written.
+  const entries = new Map<
+    string,
+    BaselineEntry & { positional: string[]; legacy?: string; legacyDigest?: string }
+  >();
   const fingerprints = new Set<string>();
   // The content keys are a slow KDF (vg-fp-v3): compute them concurrently
   // first, in a run bounded like a scan's. A write that hits the cap would
@@ -370,6 +375,7 @@ export async function baselineCommand(target: string, options: BaselineOptions):
     let key: string | undefined;
     let digest: string | undefined;
     let legacy: string | undefined;
+    let legacyDigest: string | undefined;
     if (valueBearing) {
       key = contentFingerprintForMatch(root, file, m, contentKeys);
       legacy = legacyContentFingerprintForMatch(root, file, m);
@@ -381,8 +387,13 @@ export async function baselineCommand(target: string, options: BaselineOptions):
       key = rootPositionalFingerprint(root, file, m);
       // Over the bytes the finding came from, kept by the scan (the index
       // blob inside git), never a fresh read of the disk.
+      // A slow derivation (vg-fd-v2), once per file, within the same cap as
+      // the content keys. Never the plain SHA-256 an older release wrote.
       const kept = contentReport.kept.get(copyKey(file, m.source, m.stage));
-      digest = kept !== undefined ? (fileDigest(file, () => kept) ?? undefined) : undefined;
+      if (kept !== undefined) {
+        digest = contentKeys.fileDigest(contentRelPath(file, root), kept);
+        legacyDigest = legacyFileDigestSha256(kept);
+      }
     }
     if (key === undefined || (!valueBearing && digest === undefined)) continue;
     const id = `${key}\0${digest ?? ''}`;
@@ -404,7 +415,22 @@ export async function baselineCommand(target: string, options: BaselineOptions):
       ...(digest !== undefined ? { file_digest: digest } : {}),
       positional: [positional],
       ...(legacy !== undefined ? { legacy } : {}),
+      ...(legacyDigest !== undefined ? { legacyDigest } : {}),
     });
+  }
+  // Same rule as for the content keys above: a write that hit the cap would
+  // leave header-only findings with no digest, so it writes nothing.
+  if (contentKeys.overCapFileDigests > 0) {
+    console.error(
+      chalk.red('❌'),
+      chalk.white(
+        `baseline --write reached its limit of ${contentKeys.cap} slow derivations ` +
+          `(${contentKeys.overCapFileDigests} file(s) with a marker-only finding got no file digest), and each ` +
+          'is deliberately slow. A baseline that large is not reviewable: remove or ignore the files that produce ' +
+          'them ("ignore" in .vault-guard.json), or write the baseline for a narrower path. Nothing was written.',
+      ),
+    );
+    return COULD_NOT_RUN;
   }
   const entryList = [...entries.values()].sort(
     (a, b) => (a.file ?? '').localeCompare(b.file ?? '') || (a.line ?? 0) - (b.line ?? 0),
@@ -458,6 +484,24 @@ export async function baselineCommand(target: string, options: BaselineOptions):
     );
     return COULD_NOT_RUN;
   }
+  // The same for file digests: a file not yet written by a release that
+  // derives them slowly may hold plain SHA-256 digests, and a scoped write
+  // would write those out again.
+  if (
+    options.write &&
+    previous?.fileDigestFormat !== BASELINE_FILE_DIGEST_FORMAT &&
+    outsideScope.some(e => e.file_digest !== undefined)
+  ) {
+    console.error(
+      chalk.red('❌'),
+      chalk.white(
+        `baseline --write ${scope} would keep entries outside that path whose file_digest is a plain SHA-256 ` +
+          'of the file. Run "vault-guard baseline --write" from the repository root first, to rewrite the ' +
+          'whole file with vg-fd-v2 digests, then scope later writes to a path. Nothing was written.',
+      ),
+    );
+    return COULD_NOT_RUN;
+  }
 
   let kept = 0;
   let added = 0;
@@ -470,14 +514,42 @@ export async function baselineCommand(target: string, options: BaselineOptions):
     // still present, is rewritten in vg-fp-v3: converted, not dropped and added.
     const legacyOf = new Map(entryList.map(e => [e.fingerprint, e.legacy]));
     const convertedFrom = new Set<string>();
-    for (const k of after) {
+    // A header-only entry keeps its positional key; what an older release
+    // wrote differently is its file_digest, the plain SHA-256 of the file. An
+    // entry whose old digest is that, and not already the new one, is
+    // converted too, not kept.
+    const digestsBefore = new Map<string, Set<string>>();
+    for (const e of previous.entries) {
+      if (!inScope(e.file) || e.file_digest === undefined) continue;
+      const set = digestsBefore.get(e.fingerprint) ?? new Set<string>();
+      set.add(e.file_digest);
+      digestsBefore.set(e.fingerprint, set);
+    }
+    let convertedDigests = 0;
+    const counted = new Set<string>();
+    for (const e of entryList) {
+      const k = e.fingerprint;
+      if (counted.has(k)) continue;
+      counted.add(k);
       const legacyKey = legacyOf.get(k);
-      if (before.has(k)) kept++;
-      else if (legacyKey !== undefined && before.has(legacyKey)) convertedFrom.add(legacyKey);
+      const old = digestsBefore.get(k);
+      if (before.has(k)) {
+        if (
+          e.file_digest !== undefined &&
+          e.legacyDigest !== undefined &&
+          old !== undefined &&
+          old.has(e.legacyDigest) &&
+          !old.has(e.file_digest)
+        ) {
+          convertedDigests++;
+        } else {
+          kept++;
+        }
+      } else if (legacyKey !== undefined && before.has(legacyKey)) convertedFrom.add(legacyKey);
       else added++;
     }
     for (const k of before) if (!after.has(k) && !convertedFrom.has(k)) dropped++;
-    if (convertedFrom.size > 0) converted = convertedFrom.size;
+    if (convertedFrom.size + convertedDigests > 0) converted = convertedFrom.size + convertedDigests;
   } else if (previous && previous.fingerprints.size > 0) {
     converted = 0;
     const seen = new Set<string>();
@@ -537,12 +609,15 @@ export async function baselineCommand(target: string, options: BaselineOptions):
     // Every content entry below is vg-fp-v3 (a scoped write refuses to carry
     // forward entries from a file without this marker).
     content_fingerprint_format: BASELINE_CONTENT_FORMAT,
+    // And every file_digest below is vg-fd-v2, under the same rule.
+    file_digest_format: BASELINE_FILE_DIGEST_FORMAT,
     fingerprints: [...fingerprints].sort(),
     entries: [
       ...entryList.map(e => {
         const out: Partial<typeof e> = { ...e };
         delete out.positional;
         delete out.legacy;
+        delete out.legacyDigest;
         return out;
       }),
       ...outsideScope,

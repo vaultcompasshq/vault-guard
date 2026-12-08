@@ -144,7 +144,8 @@ export async function primeContentFingerprints(
 
 /**
  * The `vg-fp-v2` key an older release would have written for this match, for
- * the baseline reader's one-minor compatibility path only. Computed in-process
+ * the baseline reader's compatibility path only (throughout 1.15.x, dropped
+ * no earlier than 1.16.0). Computed in-process
  * and never written out. Undefined for a header-only match.
  */
 export function legacyContentFingerprintForMatch(
