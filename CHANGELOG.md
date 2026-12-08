@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-08
+
+A minor release, and a security release. The `file_digest` that a committed
+baseline holds for a marker-only entry (`ssh-private-key`,
+`gcp-service-account` and every `extra_patterns` rule) is now `vg-fd-v2`, a
+slow scrypt digest, where 1.14.0 and earlier wrote the plain SHA-256 of the
+file, which let a low-entropy secret in a short file be guessed at hash speed.
+Regenerate baselines with `vault-guard baseline --write`, but only once every
+runner that reads the baseline (CI, hooks, laptops, an umbrella's pinned gate)
+is on 1.15.0: a 1.14.x scanner cannot match the new digests and reports those
+findings again. Both old forms, `vg-fp-v2` content fingerprints and the plain
+SHA-256 `file_digest`, are honoured throughout 1.15.x with a
+`baseline.outdated` warning and dropped no earlier than 1.16.0; this corrects
+the 1.14.0 notes, which said `vg-fp-v2` would stop matching in this release. If
+a baseline holding a plain digest of a short file was ever public, rotate the
+secret. The pre-commit hook no longer says secrets were detected, or suggests
+`--no-verify`, when the scan could not run (node not on the PATH, exit 127 and
+the like); it still blocks and says nothing was checked. An installed hook
+keeps its old text until it is removed and reinstalled with `vault-guard
+install-hook`. API users: `fileDigest` is deprecated, not removed, and new
+exports are listed under Security.
+
 ### Security
 
 - A committed baseline no longer carries a plain SHA-256 of a file that holds a secret (audit 2026-12-08, M2). An entry for a rule that matches only a fixed marker (`ssh-private-key`, `gcp-service-account`, and every rule added with `extra_patterns`, which is always marker-only) is bound to the whole file by `file_digest`, and through 1.14.0 that was `sha256(file bytes)`. For a short file, such as a one-line env file matched by a user pattern, anyone holding the baseline who could guess the rest of the file could test values for the secret at hash speed: the exposure 1.14.0 closed for content fingerprints, left open here. `file_digest` is now `vg-fd-v2`, `scrypt(file bytes, salt = "vg-fd-v2" NUL path)` with the `vg-fp-v3` parameters (N = 2^12, r = 8, p = 1), under its own salt label so it is never the content fingerprint of the same bytes. Every `file_digest` changes; findings, severities and the positional key of those entries do not. A file digest is one derivation per baselined file, not per finding, and counts against the same 10,000 derivations per run as the content keys: a scan derives one only for a file that a marker-only entry of the baseline names at the finding's own position (under `--trust-base` that list is the base branch's, so a pull request cannot add to it), and `baseline --write` derives one per tracked file with an accepted marker-only finding. Past the cap the entry cannot match and the finding is reported, with the files counted in `fingerprint.cap_exceeded` (`ctx.file_digests`); `baseline --write` writes nothing and exits 2.

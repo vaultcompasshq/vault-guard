@@ -312,7 +312,7 @@ accepted whatever its rules turn out to be.
 Four properties, each load-bearing:
 
 - `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold different
-  numbers (`VG_MIN` is 1.7.0 and `VG_TAG_SCANNER` is 1.14.0 in `action.yml`; they
+  numbers (`VG_MIN` is 1.7.0 and `VG_TAG_SCANNER` is 1.15.0 in `action.yml`; they
   were equal when this entry was written, and the claim that they stay equal is
   false) and mean different things: the floor is the oldest scanner that
   understands this tag's flags, this is the tested scanner the tag ships. One
@@ -365,8 +365,8 @@ else.
   safety: a push to an UNPROTECTED feature branch runs that branch's own
   workflow file, written by the same author, with `GITHUB_BASE_REF` empty, so it
   is as author-controlled as a pull request and the rule does not cover it.
-- It costs consumers something now. The tag scanner is 1.14.0 and older
-  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5 or 1.13.6 is refused on
+- It costs consumers something now. The tag scanner is 1.15.0 and older
+  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6 or 1.14.0 is refused on
   every pull request (and, per the fork bullet above, on forks too). The entry
   once said it cost nothing; that stopped being true when 1.8.0 shipped.
 
@@ -376,8 +376,12 @@ with the tag-scanner constant advanced one minor version and assert the
 replacement matched, so deleting the constant turns them red; that advanced
 copy is a synthetic future, not the file as shipped. The unmodified file is
 covered by the case `refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0,
-1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5 or 1.13.6 pin on a pull request against
-the file as shipped`, which pins today's real gap between the two floors. Plus a drift case tying
+1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6 or 1.14.0 pin on a pull request
+against the file as shipped`, which pins today's real gap between the two
+floors. The shipped tag scanner's patch is 0, so the same-minor-lower-patch arm
+has no published version to refuse; the case `refuses a pull request pinned to
+a lower patch at the same major.minor` drives it on a copy with the patch
+constant raised by 2, asserting the replacement matched. Plus a drift case tying
 `VG_TAG_SCANNER_*`, the `version` input's default and
 `packages/cli/package.json` to one number, a case proving the flag floor answers
 first for a version below BOTH, and the bash 3.2 mirror in
