@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { TelemetryStore, TelemetryUnavailableError } from '@vaultcompass/vault-guard-telemetry';
 import { createMcpServer } from '../server';
+import { createHash } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -240,6 +241,42 @@ describe('createMcpServer', () => {
       const sf = parse(await client.callTool({ name: 'scan_file', arguments: { file_path: 'sub/leak.ts' } }));
       expect((sf.json as { results: Array<{ file: string }> }).results[0].file).toBe('sub/leak.ts');
       expect(JSON.stringify(sf)).not.toContain(root);
+      await client.close();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // Audit 2026-12-08, L3. `SecretMatch.valueDigest` is an in-process HMAC; the
+  // tools return their matches by hand (`withoutValueDigest`), and nothing but
+  // this test stops a match from being returned whole again.
+  it('no scan tool returns the in-process value digest, the raw value or a fast hash of it', async () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'vgmcp-digest-')));
+    try {
+      fs.writeFileSync(path.join(root, 'leak.ts'), `const key = "${SECRET}";`, 'utf8');
+      const client = await connect(createMcpServer({ telemetryFactory: fakeStore, workspaceRoot: root }));
+      const calls = [
+        { name: 'scan_text', arguments: { text: `const key = "${SECRET}";` } },
+        { name: 'scan_file', arguments: { file_path: 'leak.ts' } },
+        { name: 'scan_workspace', arguments: { root: '.' } },
+      ];
+      const fastHash = createHash('sha256').update(SECRET, 'utf8').digest('hex');
+      for (const call of calls) {
+        const res = (await client.callTool(call)) as ToolResult;
+        const payload = parse(res);
+        // The tool did find it: the absence below is not an empty result.
+        expect((payload.summary as { total_matches: number }).total_matches).toBeGreaterThanOrEqual(1);
+        // Only scan_workspace returns the matches themselves, beside the documents.
+        if (call.name === 'scan_workspace') {
+          const matches = (payload.results as Array<{ matches: Array<Record<string, unknown>> }>).flatMap(r => r.matches);
+          expect(matches.length).toBeGreaterThanOrEqual(1);
+          for (const m of matches) expect(Object.keys(m)).not.toContain('valueDigest');
+        }
+        const whole = res.content.map(c => c.text).join('\n');
+        expect(whole).not.toContain('valueDigest');
+        expect(whole).not.toContain(SECRET);
+        expect(whole).not.toContain(fastHash);
+      }
       await client.close();
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

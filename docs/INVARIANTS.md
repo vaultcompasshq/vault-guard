@@ -375,8 +375,9 @@ else.
 with the tag-scanner constant advanced one minor version and assert the
 replacement matched, so deleting the constant turns them red; that advanced
 copy is a synthetic future, not the file as shipped. The unmodified file is
-covered by the case `refuses a 1.8.x pin on a pull request against the file as
-shipped`, which pins today's real gap between the two floors. Plus a drift case tying
+covered by the case `refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0,
+1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5 or 1.13.6 pin on a pull request against
+the file as shipped`, which pins today's real gap between the two floors. Plus a drift case tying
 `VG_TAG_SCANNER_*`, the `version` input's default and
 `packages/cli/package.json` to one number, a case proving the flag floor answers
 first for a version below BOTH, and the bash 3.2 mirror in
@@ -776,7 +777,7 @@ for a secret that is not there.
 Anything that is not a verdict on the tree is exit 2 (`COULD_NOT_RUN_EXIT`).
 
 **Enforced by:** `COULD_NOT_RUN_EXIT` at the former `return 1` sites in
-`scanCommand` (`packages/cli/src/commands/scan.ts`; there are seven returns of
+`scanCommand` (`packages/cli/src/commands/scan.ts`; there are nine returns of
 the constant now, plus the literal 2 for a git failure and the shared
 `INCOMPLETE_SCAN_EXIT`, all of them 2). Commander usage errors and
 escaped throws are covered by `exitOverride` and `handleFatalError` in
@@ -984,7 +985,9 @@ entry added)` and the finding still blocks.
 `baselineLoad` in `scanCommand`; `baseline-writer.test.ts` (`T11: a pull request
 cannot baseline its own new finding`, red when the head baseline is read);
 `baseline-entries.test.ts` (the `--trust-base` halves of T12 and T14, red when
-the base-ref path is left on the positional set).
+the base-ref path is left on the positional set; `--trust-base: a head cannot
+supply an entry for its own file, in the old form or the new`, for a
+header-only entry and its `file_digest`).
 
 ## Only `vault-guard baseline --write` writes the baseline
 
@@ -1681,7 +1684,7 @@ says what to remove by hand, and nothing is changed. The marked block of a
 `merged` file is removed only when it is a stanza vault-guard released: the
 text from the begin marker line to the end marker line, with CRLF read as LF
 and trailing whitespace dropped from every line, must hash to one of the
-released stanza hashes (the 1.13.1 to 1.13.2 stanza, held as a SHA-256
+released stanza hashes (the stanza 1.13.1 to 1.14.0 merged, held as a SHA-256
 literal, plus the current stanza), and the file must hold exactly one begin
 marker line and one end marker line (after the husky uninstaller has taken
 off the old appended stanza). A block with a line added, removed or changed
@@ -1886,7 +1889,8 @@ control). Mutation, 2026-11-08: the execute-bit check always false turned 3
 red in the core file and 5 red end to end.
 Mutations, 2026-11-07: the husky
 installer adopting a `claimed` hook (K7) turned 3 red in the core file;
-dropping the 1.9.0 to 1.13.1 native hash from the released table (K2a)
+dropping the 1.9.0 to 1.14.0 native hash (labelled 1.9.0 to 1.13.1 then) from
+the released table (K2a)
 turned 1 red and dropping the 1.4.6 to 1.8.1 one (K2b) turned 2 red in
 `released-hook-scripts.test.ts`; `normalizeScript` back to dropping one
 final newline turned 8 red across the two core files; `revertInit` treating
@@ -1988,19 +1992,206 @@ HMAC-SHA256 under a random key drawn once per process, used only to compare
 and deduplicate matches; no output carries it. The raw matched text rides
 on the match under a symbol, inside a holder that JSON and `util.inspect`
 do not show. The `vg-fp-v2` form is computed only by the baseline reader
-and the baseline writer's report, in-process, for one minor release of
-compatibility, and is never written. Each run (`ContentKeyRun`) owns its
+and the baseline writer's report, in-process, for compatibility throughout
+1.15.x (dropped no earlier than 1.16.0), and is never written. Each run (`ContentKeyRun`) owns its
 memo and derives at most `CONTENT_KEY_DERIVATION_CAP` keys; a finding past
 it publishes no content key at all (only the positional one), never a
 faster form, and the run raises `fingerprint.cap_exceeded`.
+
+The cap bounds scrypt work, so what it stops is a match against an entry in
+a slow form: past it no `vg-fp-v3` entry (and no `vg-fd-v2` file digest, below)
+can suppress a finding. An entry in an old form is matched with one SHA-256,
+so for the compatibility release it still suppresses a finding the cap
+refused a slow key. That is intended, not a gap: the entry comes from the
+same baseline as every other (the base ref's under `--trust-base`), so a head
+gains nothing by it, and refusing it would turn a repository's accepted
+findings red only because a large data file was added beside them. The text
+line and the diagnostic say "no vg-fp-v3 baseline entry", not "no baseline
+entry" (audit 2026-12-08, L2: the code was right and the text was wider).
+
+The cap bounds work, not time. No duration is promised anywhere: the
+documented figures are two measurements with their conditions (a loaded
+8-core laptop, a CPU-starved machine), not a bound.
 
 **Enforced by:** `packages/core/src/__tests__/value-digest.test.ts`
 (`is the scrypt of the value under the fixed, versioned, public salt`,
 `is stable within the process and is not the SHA-256 of the value`,
 `a v2 entry suppresses the finding and is counted as legacy`, `past the cap
-a finding gets no content key, is still reported, and the output says so`);
+a finding gets no content key, is still reported, and the output says so`,
+`a vg-fp-v2 content entry suppresses a finding the cap refused a v3 key`);
 `scan-output.test.ts` (`adds the content fingerprint as vault-guard/v3 and
 in JSON, keyed on the content root`, which also checks that neither format
 contains the raw value or the in-process digest); `value-bearing.test.ts`.
-Not covered: that no future output path serializes a match whole; the MCP
-`scan_directory` results strip `valueDigest` by hand.
+The CLI's wiring of the cap, in
+`packages/cli/src/__tests__/integration/content-key-cap-wiring.test.ts`, which
+lowers the default cap to 3 by replacing the class the commands construct
+and changes nothing else: `scan -f json: findings past the cap are reported
+without a content fingerprint, and the run raises fingerprint.cap_exceeded`,
+`text mode with a baseline prints the capped line, and a v3 entry for a
+finding past the cap does not hide it`, `baseline --write refuses, writing
+nothing and exiting 2, when the content keys would exceed the cap`. The MCP
+tools: `packages/mcp/src/__tests__/server.test.ts` (`no scan tool returns the
+in-process value digest, the raw value or a fast hash of it`; red when
+`scan_workspace` returns its matches whole). Not covered: that no future
+output path serializes a match whole; the MCP `scan_workspace` results strip
+`valueDigest` by hand, and that one test is what watches it.
+
+## A header-only entry's file digest is the same slow KDF, never a plain hash of the file
+
+A rule that matches only a fixed marker gets no content key: its match text
+is the same for every secret. That is two built-in rules
+(`ssh-private-key`, `gcp-service-account`) and every `extra_patterns` rule,
+which is registered as not value-bearing whatever its regex captures. Its
+baseline entry is keyed on the root-relative positional fingerprint and
+bound to the whole file by `file_digest`. What reads that field is one
+decision, in `applyBaseline`: a header-only entry suppresses its finding
+only while the digest of the bytes that were scanned equals the entry's, so
+a new secret behind the same marker, or any other byte change, re-surfaces
+it. An entry without the field suppresses nothing. The field is written in
+one place, the entry builder of `baseline --write`.
+
+Through 1.14.0 that digest was the plain SHA-256 of the file. For a one-line
+env file matched by a user pattern, the committed baseline then let anyone
+who could guess the rest of the file test values for the secret at hash
+speed: the exposure `vg-fp-v3` closed for content keys, left open here
+(audit 2026-12-08, M2).
+
+**The rule:** `file_digest` is `vg-fd-v2`: `scrypt(file bytes, salt =
+"vg-fd-v2" NUL relpath)` with the parameters of `CONTENT_FINGERPRINT_SCRYPT`.
+The salt label is its own, so a file digest is never the content
+fingerprint of the same bytes; the path is in it and the rule is not, since
+the digest is of the file and shared by every entry in it. Nothing writes
+the plain SHA-256: the writer derives the slow form and refuses rather than
+fall back.
+
+What bounds the work: a file digest is one derivation per file copy, not
+per finding, and it is counted against the same per-run cap as the content
+keys (`ContentKeyRun.fileDigest`, one shared count). The reader derives one
+only for a file that a header-only entry of the baseline names at the
+finding's exact position with a count and a severity that would let it
+match, so the number is bounded by the baseline's own header-only entries,
+and under `--trust-base` those are the base ref's: a head cannot add files
+to that list. The writer derives one per tracked file with an accepted
+header-only finding. Past the cap the reader gets no digest, the entry
+cannot match, the finding is reported, and `fingerprint.cap_exceeded`
+counts the files (`ctx.file_digests`); the writer writes nothing and exits
+2.
+
+Compatibility is the `vg-fp-v2` treatment, for the same window (throughout
+1.15.x, dropped no earlier than 1.16.0):
+an entry holding the plain SHA-256 still suppresses its finding under the
+same count and severity rules, the plain digest is computed in-process only
+to compare, and the run raises `baseline.outdated` (its `legacy_format`
+says `sha256 file_digest`, and `file_digest_matches` counts them).
+`baseline --write` reports such an entry as converted and writes the slow
+form. Files it writes carry `"file_digest_format": "vg-fd-v2"`; a scoped
+write refuses, writing nothing, while the file lacks that marker and holds
+an entry with a `file_digest` outside the scoped path, because it would
+copy a plain digest forward. Under `--trust-base` the baseline is the base
+ref's, so a head cannot supply an entry in the old form (or the new) for
+its own file.
+
+An older scanner reads a `vg-fd-v2` digest as a SHA-256 that does not
+match, so a regenerated header-only entry blocks there: regenerate when
+every runner is on a release that reads the new form.
+
+**Enforced by:** `packages/core/src/__tests__/value-digest.test.ts` (`is the
+scrypt of the file bytes under its own versioned salt label and the path`,
+`the digest of a short file is not its SHA-256, and differs by path and from
+a content key over the same bytes`, `an entry in the new form suppresses the
+finding without a legacy count`, `an entry holding the old plain SHA-256
+still suppresses, and is counted as legacy`, `either form stops matching
+when a byte of the file changes, and the old form keeps the severity bound
+and the count`, `is one derivation per baselined file, not per finding,
+counted against the run cap`, `past the cap an entry in the new form cannot
+suppress, the finding is still reported, and the diagnostic counts the
+file`, `a plain SHA-256 file_digest entry suppresses a finding whose file
+the cap refused a slow digest`);
+`packages/cli/src/__tests__/integration/baseline-entries.test.ts` (`baseline
+--write writes the slow form, never the SHA-256 of the file, and the next
+scan matches it`, `an entry holding the old plain digest still suppresses,
+and raises baseline.outdated naming the command`, `baseline --write converts
+the old digest, reports it as converted, and does not write it again`, `a
+scoped --write refuses while old file digests sit outside its path, then
+works after a full write`, `--trust-base: a head cannot supply an entry for
+its own file, in the old form or the new`, `--trust-base: an old-form entry
+on the base still suppresses, with the notice`);
+`content-key-cap-wiring.test.ts` (`baseline --write refuses the same way
+when the file digests of marker-only findings would exceed the cap`);
+`blob-content-source.test.ts` (U9 and U10, which now expect the slow digest
+over the blob's bytes). Mutations, 2026-12-08: `ContentKeyRun.fileDigest`
+returning the plain SHA-256 turned 4 red in `value-digest.test.ts`; the
+old-form lookup removed from `applyBaseline` turned 3 red there. Not
+covered: the scoped-write check trusts the top-level marker, as the
+`vg-fp-v3` one does, so a file marked `vg-fd-v2` by a merge that brought in
+plain digests from a branch on an older release passes it; the next scan
+still says `baseline.outdated`.
+
+## Baseline diagnostics name the baseline by a repository-relative path
+
+`baseline.invalid` and `baseline.outdated` carry the baseline's path in
+`ctx.path`. On a plain scan that was the absolute path, which puts the home
+directory, so a username, into JSON that is shared and that a wrapper may
+print whole. It is the path from the repository root (the run's anchor
+outside git), with forward slashes, in every mode; pull-request mode already
+named it that way. The text-mode `Baseline file invalid:` line on stderr
+still shows the absolute path.
+
+**Enforced by:** `baselineDiagnosticPath` in `scanCommand`;
+`baseline-entries.test.ts` (`baseline.outdated on a plain scan, from the root
+and from a subdirectory`, `baseline.invalid on a plain scan`, both of which
+also assert the whole JSON document does not contain the repository's
+absolute path). Mutation, 2026-12-08: returning the source path unchanged
+turned both red.
+
+## The pre-commit hook says findings only for status 1, and "could not run" for anything it does not know
+
+The scanner's contract is 0 clean, 1 findings, 2 could not complete (see
+"Exit 1 means findings only"). A hook sees more statuses than those: 127
+when `vault-guard` is on the PATH and the `node` its shebang names is not
+(the ordinary state of a GUI git client or an agent's shell when node comes
+from a version manager), 126 when the file cannot be executed, 128 + n when
+it died on a signal. The three POSIX templates (the native script, the husky
+script and the stanza merged into a foreign hook) treated every status but 0
+and 2 as findings: a clean commit was blocked with "secrets detected" and a
+`--no-verify` hint as the last line (audit 2026-12-08, M1).
+
+**The rule:** status 1, and only 1, is findings. 0 passes. 2 keeps its
+message. Any other status blocks the commit (it fails closed) with a
+different message whose last line says the scan could not run and nothing
+was checked, gives the status, and names the likely fix, node or vault-guard
+missing from the PATH of the shell that ran git. That message never says
+secrets were detected and never mentions `--no-verify`. The branch for
+`vault-guard` not being on the PATH at all ends with a line of the same
+shape. The last line is the one a person or an agent acts on.
+
+**Enforced by:** `COULD_NOT_RUN_NOT_FOUND` and `couldNotRunStatus` in
+`packages/core/src/scanners/pre-commit-hook.ts`, used by all three
+templates; `pre-commit-hook.test.ts`, the `%s template, when the scanner
+could not run at all` block, which drives a real commit of a clean file
+through each generated hook with a PATH that holds git, sh, dirname and a
+stub `vault-guard` and no node: `vault-guard on PATH but no node (status
+127): blocks a clean commit and says the scan could not run` (a stub whose
+shebang is `#!/usr/bin/env node`, so the 127 is the shell's own), `status
+%i (%s): blocks and says the scan could not run, with the status` (126, 3
+and a SIGTERM, 143), `status 1 is still findings, with the existing
+message`, `status 2 keeps its meaning: the scan could not complete, and no
+bypass hint`, `status 0 lets the commit through`, `vault-guard not on PATH:
+blocks, and the last line has the same shape and no bypass hint`. The
+five could-not-run cases of each template (15 in all) were red against the
+1.14.0 templates, and the status 0, 1 and 2 cases green.
+
+**Known limits.** The Windows `pre-commit.cmd` companion is unchanged: it
+tests `errorlevel 2` first, so any status of 2 or more gets the
+could-not-complete message (no false "secrets detected"), but it does not
+print the new line, and a negative status falls through both tests. A hook
+written by an earlier release is `owned` and `install-hook` leaves it as it
+is, so the new text reaches a repository only when the hook is removed and
+installed again. Under husky the last line a person sees is husky's own
+`husky - pre-commit script failed`, printed after the hook's. And husky 9
+runs no hook at all in a fresh `git worktree` (or clone) until the package
+manager's install has created `.husky/_` there: git finds no hook, nothing
+is scanned and nothing is said. That is husky's design, and it is stated in
+the README; the native hook lives in the common git directory and runs in
+every worktree.
+

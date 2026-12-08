@@ -80,6 +80,9 @@ export {
   CONTENT_FINGERPRINT_SCRYPT,
   CONTENT_KEY_DERIVATION_CAP,
   ContentKeyRun,
+  FILE_DIGEST_TAG,
+  fileDigestV2,
+  legacyFileDigestSha256,
 } from './value-digest';
 export * from './scan-output';
 export * from './diagnostics';

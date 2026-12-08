@@ -125,7 +125,7 @@
     },
     {
       "manager": "native",
-      "versions": "1.9.0 to 1.13.1",
+      "versions": "1.9.0 to 1.14.0",
       "sha256": "a6fd4ae2157a7fa77e94492b63135f2b88450f21d994f7fdfedc95a84054db95",
       "lines": [
         "#!/bin/sh",
@@ -232,7 +232,7 @@
     },
     {
       "manager": "husky",
-      "versions": "1.4.6 to 1.13.1",
+      "versions": "1.4.6 to 1.14.0",
       "sha256": "4c669e1013e7f273786a8ee16ea039cba60674c7e71b1b3affbcbf8dd80a88a5",
       "lines": [
         "#!/usr/bin/env sh",
@@ -274,7 +274,7 @@
   "about_stanzas": "The marked stanza released vault-guard versions merged into a hook they did not write, byte for byte from the released source, joined with LF and ending with a newline; sha256 is over those exact bytes. The uninstallers strip a marked block only when it equals one of these (CRLF and trailing whitespace aside).",
   "stanzas": [
     {
-      "versions": "1.13.1 to 1.13.2",
+      "versions": "1.13.1 to 1.14.0",
       "sha256": "bf29511d37d34ceb01ffd8c8a003b80453e9a1a801af5eab6557efc5993e08b3",
       "lines": [
         "# --- vault-guard ---",

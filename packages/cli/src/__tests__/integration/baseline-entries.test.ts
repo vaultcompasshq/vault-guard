@@ -5,6 +5,8 @@ import * as path from 'path';
 
 import { createHash } from 'crypto';
 
+import { fileDigestV2 } from '@vaultcompass/vault-guard-core';
+
 import { baselineCommand } from '../../commands/baseline';
 import { scanCommand } from '../../commands/scan';
 
@@ -311,7 +313,7 @@ describe('baseline entries', () => {
       expect(after.run.baseline_suppressed ?? 0).toBe(0);
     });
   });
-  describe('a baseline written before vg-fp-v3 still matches for one minor release', () => {
+  describe('a baseline written before vg-fp-v3 still matches throughout 1.15.x', () => {
     const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex');
     // The key 1.13.x wrote for KEY_A in src/a.ts: sha256 of tag, path, rule and sha256(value).
     const v2Key = (): string => sha(`vg-fp-v2\0src/a.ts\0anthropic\0${sha(KEY_A)}`);
@@ -414,6 +416,245 @@ describe('baseline entries', () => {
       expect(JSON.stringify(written)).not.toContain(sha(KEY_A));
       expect(doc.run.baseline_suppressed).toBe(1);
       expect(doc.diagnostics?.some(x => x.code === 'baseline.outdated') ?? false).toBe(false);
+    });
+  });
+
+  /**
+   * Audit 2026-12-08, M2. A rule that matches only a marker (every
+   * extra_patterns rule) gets no content key; its entry is bound to the whole
+   * file by `file_digest`. That was a plain SHA-256 of the file, which for a
+   * one-line env file lets the value be guessed at hash speed from a committed
+   * baseline. It is vg-fd-v2 now (scrypt), the old form is honoured, like a
+   * vg-fp-v2 key, throughout 1.15.x and dropped no earlier than 1.16.0, and
+   * is never written.
+   */
+  describe('a header-only entry binds the file with a slow digest (vg-fd-v2)', () => {
+    // A made-up internal password of the low-entropy kind, in a one-line file.
+    const ENV_LINE = ['CORP_DB_PASS', 'tulip-harbor-42'].join('=');
+    const ENV_FILE = `${ENV_LINE}\n`;
+    const CONFIG = JSON.stringify({
+      // The character class keeps the rule from matching its own text in this config file.
+      extra_patterns: [{ id: 'corp-db-pass', regex: 'CORP_DB_PASS=[a-z0-9-]+', severity: 'high' }],
+    });
+    const plainSha = (text: string): string => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
+    const baselineText = (): string => fs.readFileSync(path.join(dir, '.vault-guard.baseline.json'), 'utf-8');
+
+    interface WrittenDoc {
+      content_fingerprint_format?: string;
+      file_digest_format?: string;
+      entries: Array<{ fingerprint: string; rule: string; file: string; file_digest?: string }>;
+    }
+
+    async function captureLog(fn: () => Promise<number>): Promise<{ code: number; log: string; err: string }> {
+      const logs: string[] = [];
+      const r = await capture(() => {
+        console.log = (...a: unknown[]): void => {
+          logs.push(a.map(String).join(' '));
+        };
+        return fn();
+      });
+      return { code: r.code, log: logs.join('\n'), err: r.err };
+    }
+
+    /** The repository with the rule and the one-line file committed, and no baseline. */
+    function seedFile(): void {
+      write('.vault-guard.json', CONFIG);
+      write('staging.env', ENV_FILE);
+      commit('a one-line env file and the rule that flags it');
+    }
+
+    /** The entry 1.14.0 wrote for it: the positional key and the plain SHA-256 of the file. */
+    async function oldEntry(): Promise<Record<string, unknown>> {
+      const { code, doc } = await scanJson();
+      expect(code).toBe(1);
+      const m = doc.results.find(r => r.file === 'staging.env')?.matches.find(x => x.type === 'corp-db-pass') as JsonMatch;
+      expect(m.content_fingerprint).toBeUndefined();
+      return {
+        fingerprint: m.fingerprint,
+        rule: 'corp-db-pass',
+        file: 'staging.env',
+        line: 1,
+        severity: 'high',
+        count: 1,
+        file_digest: plainSha(ENV_FILE),
+      };
+    }
+
+    /** A baseline as 1.14.0 wrote it: marked vg-fp-v3, holding the plain file digest. */
+    async function seedOldBaseline(): Promise<void> {
+      seedFile();
+      writeBaseline({ version: 1, content_fingerprint_format: 'vg-fp-v3', fingerprints: [], entries: [await oldEntry()] });
+      commit('a baseline in the 1.14.0 form');
+    }
+
+    it('baseline --write writes the slow form, never the SHA-256 of the file, and the next scan matches it', async () => {
+      seedFile();
+      expect((await capture(() => baselineCommand('.', { write: true, includeCritical: true }))).code).toBe(0);
+      const doc = JSON.parse(baselineText()) as WrittenDoc;
+      const entry = doc.entries.find(e => e.rule === 'corp-db-pass');
+      expect(entry?.file_digest).toBe(fileDigestV2('staging.env', Buffer.from(ENV_FILE, 'utf8')));
+      expect(entry?.file_digest).not.toBe(plainSha(ENV_FILE));
+      expect(doc.file_digest_format).toBe('vg-fd-v2');
+      expect(doc.content_fingerprint_format).toBe('vg-fp-v3');
+      // Nothing fast-hashed over the file or the line is anywhere in the baseline.
+      for (const fast of [plainSha(ENV_FILE), plainSha(ENV_LINE)]) expect(baselineText()).not.toContain(fast);
+
+      const { code, doc: after } = await scanJson();
+      expect(code).toBe(0);
+      expect(after.run.baseline_suppressed).toBe(1);
+      expect(after.diagnostics?.some(x => x.code === 'baseline.outdated') ?? false).toBe(false);
+    });
+
+    it('an entry holding the old plain digest still suppresses, and raises baseline.outdated naming the command', async () => {
+      await seedOldBaseline();
+      const { code, doc } = await scanJson();
+      expect(code).toBe(0);
+      expect(doc.run.baseline_suppressed).toBe(1);
+      const d = doc.diagnostics?.find(x => x.code === 'baseline.outdated');
+      expect(d).toBeDefined();
+      expect(d?.ctx.matches).toBe(1);
+      expect(d?.ctx.file_digest_matches).toBe(1);
+      expect(d?.ctx.legacy_format).toBe('sha256 file_digest');
+      expect(String(d?.ctx.detail)).toContain('vault-guard baseline --write');
+
+      const text = await captureLog(() => scanCommand('.', 'text'));
+      expect(text.code).toBe(0);
+      expect(text.log).toContain('Baseline outdated: 1 of those matched an entry in the old plain SHA-256 file_digest format.');
+      expect(text.log).toContain('vault-guard baseline --write');
+    });
+
+    it('the old digest stops matching when the file changes', async () => {
+      await seedOldBaseline();
+      write('staging.env', `${['CORP_DB_PASS', 'tulip-harbor-43'].join('=')}\n`);
+      commit('a new value behind the same marker');
+      const { code, doc } = await scanJson();
+      expect(code).toBe(1);
+      expect(doc.run.baseline_suppressed ?? 0).toBe(0);
+    });
+
+    it('baseline --write converts the old digest, reports it as converted, and does not write it again', async () => {
+      await seedOldBaseline();
+      expect(baselineText()).toContain(plainSha(ENV_FILE));
+      const r = await captureLog(() => baselineCommand('.', { write: true, includeCritical: true }));
+      expect(r.code).toBe(0);
+      expect(r.log).toContain('kept 0, added 0, dropped 0 (no longer found), converted 1');
+      expect(baselineText()).not.toContain(plainSha(ENV_FILE));
+      const doc = JSON.parse(baselineText()) as WrittenDoc;
+      expect(doc.file_digest_format).toBe('vg-fd-v2');
+      expect(doc.entries.map(e => e.file_digest)).toEqual([fileDigestV2('staging.env', Buffer.from(ENV_FILE, 'utf8'))]);
+
+      // A second write of an unchanged tree keeps the entry: nothing left to convert.
+      const again = await captureLog(() => baselineCommand('.', { write: true, includeCritical: true }));
+      expect(again.log).toContain('kept 1, added 0, dropped 0 (no longer found)');
+      expect(again.log).not.toContain('converted');
+      const { code, doc: after } = await scanJson();
+      expect(code).toBe(0);
+      expect(after.diagnostics?.some(x => x.code === 'baseline.outdated') ?? false).toBe(false);
+    });
+
+    it('a scoped --write refuses while old file digests sit outside its path, then works after a full write', async () => {
+      await seedOldBaseline();
+      write('other/b.ts', `export const k = "${KEY_C}";\n`);
+      commit('a second finding elsewhere');
+      const before = baselineText();
+      const refused = await capture(() => baselineCommand('other', { write: true, includeCritical: true }));
+      expect(refused.code).toBe(2);
+      expect(refused.err).toContain('would keep entries outside that path whose file_digest is a plain SHA-256');
+      expect(refused.err).toContain('vault-guard baseline --write');
+      expect(refused.err).toContain('Nothing was written.');
+      expect(baselineText()).toBe(before);
+
+      expect((await capture(() => baselineCommand('.', { write: true, includeCritical: true }))).code).toBe(0);
+      expect((await capture(() => baselineCommand('other', { write: true, includeCritical: true }))).code).toBe(0);
+      expect(baselineText()).not.toContain(plainSha(ENV_FILE));
+      expect((JSON.parse(baselineText()) as WrittenDoc).entries).toHaveLength(2);
+    });
+
+    it('--trust-base: a head cannot supply an entry for its own file, in the old form or the new', async () => {
+      write('.vault-guard.json', CONFIG);
+      write('README.md', 'nothing here\n');
+      commit('base: the rule, no finding, no baseline');
+      git(dir, ['branch', 'base-snapshot']);
+      git(dir, ['checkout', '-q', '-b', 'feature']);
+      write('staging.env', ENV_FILE);
+      commit('feature: add the env file');
+      const entry = await oldEntry();
+      for (const file_digest of [plainSha(ENV_FILE), fileDigestV2('staging.env', Buffer.from(ENV_FILE, 'utf8'))]) {
+        writeBaseline({
+          version: 1,
+          content_fingerprint_format: 'vg-fp-v3',
+          file_digest_format: 'vg-fd-v2',
+          fingerprints: [],
+          entries: [{ ...entry, file_digest }],
+        });
+        commit('feature: baseline it');
+        // The entry is a real one: without --trust-base it suppresses the finding.
+        expect((await scanJson()).code).toBe(0);
+        const { code, doc } = await scanJson('base-snapshot');
+        expect(code).toBe(1);
+        expect(doc.run.baseline_suppressed ?? 0).toBe(0);
+        expect(doc.results.map(r => r.file)).toEqual(['staging.env']);
+        expect(doc.diagnostics?.some(x => x.code === 'baseline.outdated') ?? false).toBe(false);
+      }
+    });
+
+    it('--trust-base: an old-form entry on the base still suppresses, with the notice', async () => {
+      await seedOldBaseline();
+      git(dir, ['branch', 'base-snapshot']);
+      write('README.md', 'an unrelated change\n');
+      commit('head: unrelated');
+      const { code, doc } = await scanJson('base-snapshot');
+      expect(code).toBe(0);
+      expect(doc.run.baseline_suppressed).toBe(1);
+      expect(doc.diagnostics?.find(x => x.code === 'baseline.outdated')?.ctx.legacy_format).toBe('sha256 file_digest');
+    });
+  });
+
+  /**
+   * Audit 2026-12-08, L1. A diagnostic's `path` is shared output; the
+   * baseline's absolute path carried the home directory (a username) into
+   * JSON on a plain scan. It is relative to the repository root in every mode.
+   */
+  describe('baseline diagnostics name the baseline by a repository-relative path', () => {
+    const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex');
+
+    it('baseline.outdated on a plain scan, from the root and from a subdirectory', async () => {
+      write('src/a.ts', `export const k = "${KEY_A}";\n`);
+      writeBaseline({
+        version: 1,
+        fingerprints: [],
+        entries: [
+          {
+            fingerprint: sha(`vg-fp-v2\0src/a.ts\0anthropic\0${sha(KEY_A)}`),
+            rule: 'anthropic',
+            file: 'src/a.ts',
+            line: 1,
+            severity: 'critical',
+            count: 1,
+          },
+        ],
+      });
+      commit('base with a v2 baseline');
+      for (const cwd of [dir, path.join(dir, 'src')]) {
+        process.chdir(cwd);
+        const r = await capture(() => scanCommand('.', 'json', false));
+        const doc = JSON.parse(r.stdout) as JsonDoc;
+        const d = doc.diagnostics?.find(x => x.code === 'baseline.outdated');
+        expect(d?.ctx.path).toBe('.vault-guard.baseline.json');
+        expect(r.stdout).not.toContain(dir);
+      }
+    });
+
+    it('baseline.invalid on a plain scan', async () => {
+      write('src/a.ts', `export const k = "${KEY_A}";\n`);
+      write('.vault-guard.baseline.json', '{ not json');
+      commit('a broken baseline');
+      const r = await capture(() => scanCommand('.', 'json', false));
+      const doc = JSON.parse(r.stdout) as JsonDoc;
+      const d = doc.diagnostics?.find(x => x.code === 'baseline.invalid');
+      expect(d).toBeDefined();
+      expect(d?.ctx.path).toBe('.vault-guard.baseline.json');
+      expect(r.stdout).not.toContain(dir);
     });
   });
 });

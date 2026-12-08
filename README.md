@@ -125,6 +125,33 @@ Husky/Lefthook/pre-commit managers still use their own runners. CI runs
 
 Emergency bypass (discouraged): `git commit --no-verify`.
 
+**What the hook says, and when.** The hook reads the scanner's exit status:
+0 lets the commit through, 1 is findings (`COMMIT BLOCKED: secrets detected in
+staged files`, with the bypass hint), 2 is a scan that could not complete (no
+bypass hint: nothing was checked). Any other status means the scanner never
+ran, and the commit is blocked with a last line that says so, for example
+`vault-guard: the scan could not run (exit status 127), so nothing was
+checked. Likely fix: make sure node and vault-guard are on the PATH of the
+shell that ran git, then commit again.` Status 127 is what a shell gives when
+`vault-guard` is on its PATH and `node` is not, the usual state of a GUI git
+client or a coding agent's shell when node comes from a version manager the
+shell did not load. That message never says secrets were detected and never
+offers `--no-verify`. A hook installed by an earlier release keeps its old
+text: `install-hook` reports it as already installed and does not rewrite it.
+To get the new messages, delete the hook file vault-guard wrote (or the
+marked `# --- vault-guard ---` stanza in a hook of your own) and run
+`vault-guard install-hook` again.
+
+**Husky and a fresh `git worktree`.** Husky 9 points `core.hooksPath` at
+`.husky/_`, a directory it generates at install time and git ignores. A new
+worktree (or a fresh clone) has no `.husky/_` until the package manager's
+install has run there, so git finds no hook and the commit goes through with
+no scan and no message. That is husky's design, not something vault-guard
+can change from inside a hook that never runs: run the install in each new
+worktree before committing, and keep the CI scan as the gate that does not
+depend on a local hook. The `native` manager without husky is not affected;
+its hook lives in the shared git directory and runs in every worktree.
+
 ### 3. Scan a repo or file
 
 ```bash
@@ -699,10 +726,15 @@ The file keeps two lists:
 {
   "version": 1,
   "comment": "Written by vault-guard baseline --write; ...",
+  "content_fingerprint_format": "vg-fp-v3",
+  "file_digest_format": "vg-fd-v2",
   "fingerprints": ["<positional sha256>"],
   "entries": [
     { "fingerprint": "<content key, vg-fp-v3>", "rule": "jwt-token",
-      "file": "data/rows.csv", "line": 7187, "severity": "high", "count": 1 }
+      "file": "data/rows.csv", "line": 7187, "severity": "high", "count": 1 },
+    { "fingerprint": "<positional sha256>", "rule": "ssh-private-key",
+      "file": "keys/id.pem", "line": 1, "severity": "critical", "count": 1,
+      "file_digest": "<file digest, vg-fd-v2>" }
   ]
 }
 ```
@@ -714,10 +746,12 @@ The file keeps two lists:
   finding. An entry suppresses at most `count` matches, so a pasted second copy
   surfaces, and only while the finding's severity is no higher than the recorded
   one, so a rule raised later surfaces again. For rules that match only a fixed
-  marker (`ssh-private-key`, `gcp-service-account`) the entry is bound to the
-  whole file instead: it carries a `file_digest`, a SHA-256 over the file's raw
-  bytes, and any change to the file (a new key behind the same header, or only
-  converting LF line endings to CRLF) re-surfaces it. A malformed `entries` list
+  marker (`ssh-private-key`, `gcp-service-account`, and every rule you add with
+  `extra_patterns`) the entry is bound to the whole file instead: its key is
+  the positional one and it carries a `file_digest`, a `vg-fd-v2` digest of
+  the file's raw bytes (see below), and any change to the file (a new key
+  behind the same header, or only converting LF line endings to CRLF)
+  re-surfaces it. A malformed `entries` list
   suppresses nothing and raises a `baseline.invalid` warning; it never falls back
   to `fingerprints`.
 - **`fingerprints`** is the positional list (path, rule, line, offset, length)
@@ -743,13 +777,47 @@ the added exposure is an entry that outlives a history rewrite; `--write`
 regenerates the file and drops stale entries. See
 **[docs/PRODUCT_SCOPE.md](./docs/PRODUCT_SCOPE.md)**.
 
-**Baselines written before vg-fp-v3.** For one minor release an entry in the old
-`vg-fp-v2` form still suppresses its finding (same count and severity rules),
-and the run says so: a `Baseline outdated:` line in text mode and a
-`baseline.outdated` warning diagnostic in JSON and SARIF. Regenerate the file
-with `vault-guard baseline --write` from the repository root and commit it
-through review; the writer reports the old entries as converted. The minor release
-after that matches `vg-fp-v3` only.
+The cap bounds the work, not the time, and no duration is promised. Two
+measurements, each on one machine: a full cap of 10,000 derivations took
+roughly half a minute to two minutes on a loaded 8-core laptop (10 to 50 ms
+per derivation, four at a time), and 7 min 45 s on a CPU-starved one. Expect a
+slow shared runner to be nearer the second.
+
+The file digest of a marker-only entry (`vg-fd-v2`) is the same scrypt with
+the same cost, over the file's raw bytes, salted with its own fixed public tag
+and the path: `scrypt(file bytes, salt = "vg-fd-v2" NUL path)`. It is slow for
+the same reason. A rule you add with `extra_patterns` is always marker-only,
+and the file it matches in can be one short line holding a low-entropy
+password; 1.14.0 and earlier wrote the plain SHA-256 of that file into the
+baseline, which let anyone who could guess the rest of the file test values at
+hash speed. If such a baseline was ever public, rotate the secret; a new
+baseline only stops new exposure. A file digest is one derivation per
+baselined file, not per finding, counted against the same 10,000 per run: a
+scan derives one only for a file that a marker-only entry of the baseline
+names at the finding's own position, and `baseline --write` derives one per
+tracked file with an accepted marker-only finding and refuses, writing
+nothing, if the cap is reached. Files this release writes carry
+`"file_digest_format": "vg-fd-v2"` at the top level.
+
+**Baselines written before vg-fp-v3 or vg-fd-v2.** Throughout 1.15.x an
+entry in an old form still suppresses its finding (same count and severity
+rules): a content key in the `vg-fp-v2` form, or a marker-only entry whose
+`file_digest` is the plain SHA-256 of the file. The run says so: a `Baseline
+outdated:` line in text mode and a `baseline.outdated` warning diagnostic in
+JSON and SARIF, whose `legacy_format` names which. Regenerate the file with
+`vault-guard baseline --write` from the repository root and commit it through
+review; the writer reports the old entries as converted and writes neither
+old form. Regenerate only once every runner that reads the file (CI, hooks,
+laptops, an umbrella's pinned gate) is on a release that reads the new forms:
+an older scanner does not match them, so every regenerated entry would block
+there. Both old forms are dropped no earlier than 1.16.0. A
+scoped `baseline --write <path>` refuses, writing nothing, while the file is
+not marked with both formats and holds entries outside that path which could
+be in an old form; run a full write first. Under `--trust-base` the baseline
+is the base branch's, so a pull request cannot supply an entry in either old
+form for its own finding. Past the derivation cap no entry in a slow form can
+match a finding, but an old-form entry (one SHA-256 to check) still can for
+this one release.
 
 **Inline suppression:**
 
@@ -761,7 +829,8 @@ const alsoFine = "...";
 
 Suppressions never happen silently. Every run states how many findings the
 baseline and inline directives hid: the text summary prints a `Suppressed:`
-line (even at zero), and JSON and SARIF carry `run.baseline_suppressed` and
+line (even at zero), and JSON and SARIF carry `run.baseline_suppressed`
+(omitted when it is zero, so read an absent field as 0) and
 `run.inline_suppressed`, with a `suppression.inline` diagnostic naming the
 suppressed line numbers. A match the scanner declined as a placeholder is a
 separate tally. The text summary prints `Skipped as placeholder: N` only when

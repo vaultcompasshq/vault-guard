@@ -41,7 +41,7 @@ import {
 } from '@vaultcompass/vault-guard-core';
 import chalk from 'chalk';
 import fs from 'fs';
-import { basename, dirname, isAbsolute, join as pathJoin, relative, resolve as pathResolve } from 'path';
+import { basename, dirname, isAbsolute, join as pathJoin, relative, resolve as pathResolve, sep as pathSep } from 'path';
 import {
   scanFilesAsync,
   scanFileListAsync,
@@ -637,11 +637,31 @@ export async function scanCommand(
           parseError: controls.baselineParseError ?? undefined,
         }
       : (plainBaseline ?? { fingerprints: new Set<string>() });
+    // What a diagnostic calls the baseline: its path from the repository root
+    // (the run's anchor outside git), with forward slashes. Diagnostics are
+    // shared output, and the absolute path carries the home directory, so a
+    // username, into JSON; `results[].file` is relative for the same reason.
+    // Pull-request mode already names it relative to the repository root.
+    const baselineDiagnosticPath = ((): string => {
+      const source = baselineLoad.sourcePath;
+      if (source === undefined) return '';
+      if (!isAbsolute(source)) return source;
+      // The root is resolved again, and for real, below; a failure here must
+      // not change what that one reports, so it only falls back.
+      let root = outputBase;
+      try {
+        root = resolveContentRoot(outputBase, staged);
+      } catch {
+        /* the anchor stands in */
+      }
+      // The root is canonical, so the baseline's directory has to be too.
+      return relative(root, pathJoin(canonicalPath(dirname(source)), basename(source))).split(pathSep).join('/');
+    })();
     if (baselineLoad.parseError) {
       diagnostics.push({
         code: 'baseline.invalid',
         severity: 'warning',
-        ctx: { path: baselineLoad.sourcePath ?? '', detail: baselineLoad.parseError },
+        ctx: { path: baselineDiagnosticPath, detail: baselineLoad.parseError },
       });
       if (format === 'text') {
         defer(
@@ -672,11 +692,11 @@ export async function scanCommand(
     if ((baselineLoad.entries?.length ?? 0) > 0 || format === 'json' || format === 'sarif') {
       await primeContentFingerprints(contentRoot, results, contentKeys);
     }
-    if (contentKeys.overCap > 0) diagnostics.push(contentKeyCapDiagnostic(contentKeys));
     const {
       results: afterBaseline,
       suppressed: baselineSuppressed,
       legacySuppressed: baselineLegacySuppressed,
+      legacyFileDigestSuppressed: baselineLegacyFileDigests,
     } = applyBaseline(
       results,
       baselineLoad,
@@ -696,16 +716,29 @@ export async function scanCommand(
         },
       },
     );
-    // A baseline written before vg-fp-v3 still matches for one minor release;
-    // the run says so on every surface, with the command that regenerates it.
+    // After the baseline, not before it: the whole-file digests of
+    // header-only entries are derived there, against the same cap.
+    if (contentKeys.capExceeded) diagnostics.push(contentKeyCapDiagnostic(contentKeys));
+    // A baseline written before vg-fp-v3 (content keys) or vg-fd-v2 (file
+    // digests) still matches throughout 1.15.x, and the old forms are dropped
+    // no earlier than 1.16.0; the run says so on every
+    // surface, with the command that regenerates it.
+    const legacyContentKeys = baselineLegacySuppressed - baselineLegacyFileDigests;
+    const legacyFormat =
+      baselineLegacyFileDigests === 0
+        ? 'vg-fp-v2'
+        : legacyContentKeys === 0
+          ? 'sha256 file_digest'
+          : 'vg-fp-v2 and sha256 file_digest';
     if (baselineLegacySuppressed > 0) {
       diagnostics.push({
         code: 'baseline.outdated',
         severity: 'warning',
         ctx: {
-          path: baselineLoad.sourcePath ?? '',
-          legacy_format: 'vg-fp-v2',
+          path: baselineDiagnosticPath,
+          legacy_format: legacyFormat,
           matches: baselineLegacySuppressed,
+          ...(baselineLegacyFileDigests > 0 ? { file_digest_matches: baselineLegacyFileDigests } : {}),
           detail: BASELINE_OUTDATED_DETAIL,
         },
       });
@@ -963,18 +996,28 @@ export async function scanCommand(
           `${inlineSuppressed.count} by inline ignore ${inlineWord}${criticalClause}`,
       ),
     );
-    if (contentKeys.overCap > 0) {
+    if (contentKeys.capExceeded) {
+      const files = contentKeys.overCapFileDigests;
       console.log(
         chalk.yellow(
           `Content fingerprints capped: ${contentKeys.overCap} value-bearing finding(s) beyond the first ` +
-            `${contentKeys.cap} distinct ones got none; they are still reported and no baseline entry can hide them in this run.`,
+            `${contentKeys.cap} distinct derivations got none; they are still reported and no vg-fp-v3 baseline entry can hide them in this run.` +
+            (files > 0
+              ? ` ${files} file(s) with a marker-only finding got no file digest, so no vg-fd-v2 baseline entry can hide the findings in them either.`
+              : ''),
         ),
       );
     }
     if (baselineLegacySuppressed > 0) {
+      const oldFormat =
+        baselineLegacyFileDigests === 0
+          ? 'vg-fp-v2'
+          : legacyContentKeys === 0
+            ? 'plain SHA-256 file_digest'
+            : 'vg-fp-v2 or plain SHA-256 file_digest';
       console.log(
         chalk.yellow(
-          `Baseline outdated: ${baselineLegacySuppressed} of those matched an entry in the old vg-fp-v2 format. ` +
+          `Baseline outdated: ${baselineLegacySuppressed} of those matched an entry in the old ${oldFormat} format. ` +
             BASELINE_OUTDATED_DETAIL,
         ),
       );

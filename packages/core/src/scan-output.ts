@@ -666,28 +666,39 @@ function withContentKeys(results: FileScanResult[], opts: FormatOptions, fpCwd: 
   const contentKeys = new ContentKeyRun();
   const root = opts.contentRoot ?? fpCwd ?? process.cwd();
   for (const r of results) for (const m of r.matches) contentFingerprintForMatch(root, r.file, m, contentKeys);
-  return contentKeys.overCap > 0
+  return contentKeys.capExceeded
     ? { ...opts, contentKeys, diagnostics: [...(opts.diagnostics ?? []), contentKeyCapDiagnostic(contentKeys)] }
     : { ...opts, contentKeys };
 }
 
 /**
  * The warning a run raises when its {@link ContentKeyRun} refused content
- * fingerprints at the derivation cap. Those findings are still reported and
- * still count toward the exit; they publish only their positional key.
+ * fingerprints, or the whole-file digests of header-only baseline entries, at
+ * the derivation cap. Those findings are still reported and still count
+ * toward the exit; they publish only their positional key.
+ *
+ * What it says about the baseline is exact: no entry in a slow form
+ * (`vg-fp-v3`, `vg-fd-v2`) can match them. An entry in an old form is matched
+ * without a slow derivation and still can, for the compatibility release.
  */
 export function contentKeyCapDiagnostic(keys: ContentKeyRun): Diagnostic {
+  const files = keys.overCapFileDigests;
   return {
     code: 'fingerprint.cap_exceeded',
     severity: 'warning',
     ctx: {
       findings: keys.overCap,
+      ...(files > 0 ? { file_digests: files } : {}),
       cap: keys.cap,
       detail:
-        `${keys.overCap} value-bearing finding(s) beyond the first ${keys.cap} distinct ones in this run were ` +
+        `${keys.overCap} value-bearing finding(s) beyond the first ${keys.cap} distinct derivations in this run were ` +
         'given no content fingerprint (it is a deliberately slow derivation). They are still reported and still ' +
-        'count toward the exit; their only published key is the positional fingerprint, and no baseline content ' +
-        'entry can suppress them in this run.',
+        'count toward the exit; their only published key is the positional fingerprint, and no vg-fp-v3 baseline ' +
+        'entry can suppress them in this run.' +
+        (files > 0
+          ? ` ${files} file(s) with a marker-only finding were given no file digest for the same reason, so no ` +
+            'vg-fd-v2 baseline entry can suppress the findings in them in this run.'
+          : ''),
     },
   };
 }
