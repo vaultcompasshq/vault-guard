@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -119,6 +120,40 @@ describe('suppression visibility', () => {
       runs: Array<{ properties: { vault_guard_run: { placeholder_skips: number } } }>;
     };
     expect(sarifDoc.runs[0].properties.vault_guard_run.placeholder_skips).toBe(1);
+    expect(sarif.stdout.includes(password)).toBe(false);
+  });
+
+  // Issue 276. `scan --staged -f json` is the command an umbrella pre-commit
+  // hook runs, and stdout is the only thing it reads. The text line is not
+  // there, so the count has to be in the document, and results has to stay
+  // empty: a skip is not a finding.
+  it('carries the placeholder skip count in the JSON of a staged scan, without the value', async () => {
+    const password = ['Xj8kP2mQ', '9zRvT4w'].join('');
+    const url = ['postgres://user:', password, '@db.internal.example.net/app'].join('');
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
+    execFileSync('git', ['init', '-q', '.'], { cwd: dir, env: gitEnv });
+    fs.writeFileSync(path.join(dir, 'settings.txt'), `DATABASE_URL=${url}\n`);
+    execFileSync('git', ['add', 'settings.txt'], { cwd: dir, env: gitEnv });
+
+    const json = await capture(() => scanCommand('.', 'json', true));
+    expect(json.code).toBe(0);
+    const doc = JSON.parse(json.stdout) as {
+      run: { placeholder_skips: number; blocking_matches: number; file_set: string };
+      results: unknown[];
+    };
+    expect(doc.run.file_set).toBe('index');
+    expect(doc.run.placeholder_skips).toBe(1);
+    expect(doc.run.blocking_matches).toBe(0);
+    expect(doc.results).toEqual([]);
+    expect(json.stdout.includes(password)).toBe(false);
+    expect(json.err.includes(password)).toBe(false);
+
+    const sarif = await capture(() => scanCommand('.', 'sarif', true));
+    const sarifDoc = JSON.parse(sarif.stdout) as {
+      runs: Array<{ results: unknown[]; properties: { vault_guard_run: { placeholder_skips: number } } }>;
+    };
+    expect(sarifDoc.runs[0].properties.vault_guard_run.placeholder_skips).toBe(1);
+    expect(sarifDoc.runs[0].results).toEqual([]);
     expect(sarif.stdout.includes(password)).toBe(false);
   });
 

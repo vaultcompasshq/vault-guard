@@ -841,6 +841,20 @@ what was scanned", not "nothing there".
   beside `vault-guard/v1`. (Since the `vg-fp-v3` change the key is
   `vault-guard/v3`; see the CHANGELOG.)
 
+**Field added in 1.13.4**, additive:
+
+- `run.placeholder_skips`: matches the scanner declined as placeholders (the two
+  declines named above, under the inline ignore directives; a database URL on
+  `example.net` is one). A number, present on every run, zero included, and on
+  every kind of scan, `--staged` included. A skip is not a finding: it is not
+  in `results`, `summary.secrets` or `run.blocking_matches`, and it never
+  changes the exit code. The document carries the count only, never the value
+  and never the file or line (text mode's `--verbose` lists those). SARIF
+  carries the same number at `runs[0].properties.vault_guard_run.placeholder_skips`.
+  A wrapper that runs `scan -f json` and prints its own summary does not show
+  vault-guard's `Skipped as placeholder: N` text line, so it has to read this
+  field to say that a value was seen and skipped.
+
 **Fields added in 1.12.0**, all additive, and the four `run` counts always
 present, zero included:
 
