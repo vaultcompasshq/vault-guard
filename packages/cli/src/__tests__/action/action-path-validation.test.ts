@@ -136,7 +136,7 @@ const INSTALL_STEP = 'Install vault-guard outside the workspace';
 const RUN_STEP = 'Run vault-guard';
 
 const DEFAULT_INPUTS: Record<string, string> = {
-  version: '1.14.0',
+  version: '1.15.0',
   path: '.',
   format: 'sarif',
   'sarif-output': 'vault-guard-results.sarif',
@@ -293,14 +293,15 @@ function tagScannerPart(part: 'MAJOR' | 'MINOR' | 'PATCH'): string {
 }
 
 // The same step, with the tag's scanner constant advanced by one minor version:
-// the action as it will be the day a 1.8.0 scanner ships and this tag starts
-// shipping it.
+// the action as it will be the day the next minor scanner ships and this tag
+// starts shipping it.
 //
-// This exists because TODAY the flag floor and the tag scanner are the same
-// number, so no real input value lands between them and the pull-request rule
-// has no visible effect on the shipped file. Driving the real step text with a
-// future constant is the only way to exercise the comparison itself now, and it
-// is not a weakened program: every line of the check is the shipped one. The
+// This was written when the flag floor and the tag scanner were the same
+// number, so no real input value landed between them and the pull-request rule
+// had no visible effect on the shipped file. They differ now (the refused list
+// below runs against the shipped file), and the future constant still matters:
+// it exercises the comparison at a boundary no published version reaches today.
+// It is not a weakened program: every line of the check is the shipped one. The
 // replacement is asserted to have MATCHED, so deleting or renaming the constant
 // turns this red rather than silently testing the unmodified script.
 function scriptWithFutureTagScanner(): string {
@@ -311,6 +312,22 @@ function scriptWithFutureTagScanner(): string {
   );
   expect(future).not.toBe(script);
   return future;
+}
+
+// The same step, with the tag scanner's PATCH raised by 2 and nothing else
+// moved. With a shipped patch of 0 no version sits at the same major.minor below
+// the tag scanner, so the same-minor-lower-patch arm of the comparison cannot be
+// reached on the shipped file; on this copy the tag scanner is x.y.2 and x.y.1
+// is a case that arm alone must refuse, whatever patch the shipped tag carries.
+// The replacement is asserted to have matched, as above.
+function scriptWithRaisedTagScannerPatch(): string {
+  const script = action.extractRunScript(VALIDATE_STEP);
+  const patched = script.replace(
+    /VG_TAG_SCANNER_PATCH=([0-9]+)/,
+    (_all, digits: string) => `VG_TAG_SCANNER_PATCH=${Number(digits) + 2}`,
+  );
+  expect(patched).not.toBe(script);
+  return patched;
 }
 
 describe('action.yml "Validate inputs", pinning the scanner backward on a pull request', () => {
@@ -331,7 +348,7 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     // work it out.
     expect(run.stdout).toContain('1.7.0');
     // The future scanner keeps the shipped patch (0) and moves only the minor.
-    expect(run.stdout).toContain('1.15.0');
+    expect(run.stdout).toContain('1.16.0');
     expect(run.stdout).toContain('pull request');
     // And the remedy, which is to stop pinning at all.
     expect(run.stdout).toContain('REMOVE the `version` input');
@@ -356,9 +373,9 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     // below `1.8.0` as text and above it as a version, and refusing it would
     // refuse the very direction this rule exists to leave open.
     const future = scriptWithFutureTagScanner();
-    // The future scanner is 1.15.0 here (the helper moves only the minor), so
-    // 1.15.0 is the equal case and 1.15.1 the higher patch.
-    for (const ok of ['1.15.0', '1.15.1', '1.16.0', '2.0.0', '10.0.0']) {
+    // The future scanner is 1.16.0 here (the helper moves only the minor), so
+    // 1.16.0 is the equal case and 1.16.1 the higher patch.
+    for (const ok of ['1.16.0', '1.16.1', '1.17.0', '2.0.0', '10.0.0']) {
       expect([
         ok,
         runValidateScript(future, { version: ok }, { GITHUB_BASE_REF: 'main' }).status,
@@ -373,11 +390,11 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     const shipped = `${tagScannerPart('MAJOR')}.${tagScannerPart('MINOR')}.${tagScannerPart('PATCH')}`;
     expect(runValidateWith({ version: shipped }, { GITHUB_BASE_REF: 'main' }).status).toBe(0);
     expect(runValidateWith({}, { GITHUB_BASE_REF: 'main' }).status).toBe(0);
-    // 1.14.0 is the scanner this tag ships. 1.14.1 exercises the patch arm
-    // going forward (same major and minor, higher patch) and 1.15.0 the minor
-    // arm. "1.13.6" is below it by one minor, so it is not accepted here; the
+    // 1.15.0 is the scanner this tag ships. 1.15.1 exercises the patch arm
+    // going forward (same major and minor, higher patch) and 1.16.0 the minor
+    // arm. "1.14.0" is below it by one minor, so it is not accepted here; the
     // refused list below covers it.
-    for (const ok of ['1.14.0', '1.14.1', '1.15.0', '2.0.0']) {
+    for (const ok of ['1.15.0', '1.15.1', '1.16.0', '2.0.0']) {
       expect([ok, runValidateWith({ version: ok }, { GITHUB_BASE_REF: 'main' }).status]).toEqual([
         ok,
         0,
@@ -385,14 +402,17 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     }
   });
 
-  it('refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5 or 1.13.6 pin on a pull request against the file as shipped', () => {
+  it('refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6 or 1.14.0 pin on a pull request against the file as shipped', () => {
     // The unmodified action.yml, not the synthetic future above. The flag floor
-    // (1.7.0) and the tag scanner (1.14.0) are different numbers now, so 1.7.0,
+    // (1.7.0) and the tag scanner (1.15.0) are different numbers now, so 1.7.0,
     // 1.8.0, 1.9.0, 1.9.1, 1.9.2, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1,
-    // 1.13.2, 1.13.3, 1.13.4, 1.13.5 and 1.13.6 clear the first and must be
-    // stopped by the second. 1.13.6 is the highest scanner below the tag scanner
-    // (the minor arm: same major, one minor lower). Until this case the real gap
-    // between the two floors had no test of its own.
+    // 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6 and 1.14.0 clear the first and must
+    // be stopped by the second. 1.14.0, the release this tag replaces, is the
+    // highest scanner below the tag scanner (the minor arm: same major, one
+    // minor lower). The tag scanner's patch is 0, so no published version sits
+    // at the same major.minor below it and the patch arm cannot be reached on
+    // this file; the next case drives it on a patched copy. Until this case the
+    // real gap between the two floors had no test of its own.
     for (const old of [
       '1.7.0',
       '1.8.0',
@@ -410,6 +430,7 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
       '1.13.4',
       '1.13.5',
       '1.13.6',
+      '1.14.0',
     ]) {
       const run = runValidateWith({ version: old }, { GITHUB_BASE_REF: 'main' });
       expect([old, run.status === 0]).toEqual([old, false]);
@@ -417,6 +438,32 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     }
     // Scope, not safety: the same pin on a push event is accepted.
     expect(runValidateWith({ version: '1.8.0' }, {}).status).toBe(0);
+  });
+
+  it('refuses a pull request pinned to a lower patch at the same major.minor', () => {
+    // The shipped tag scanner (1.15.0) has a patch of 0, so this arm has no
+    // published version to refuse on the shipped file; the case above covers
+    // the minor arm there. Here the patch is raised by 2, making the tag
+    // scanner 1.15.2, and 1.15.1 (same major and minor, one patch lower) is
+    // refused by the patch arm alone. 1.15.2 itself and 1.15.3 still pass.
+    const major = tagScannerPart('MAJOR');
+    const minor = tagScannerPart('MINOR');
+    const patch = Number(tagScannerPart('PATCH'));
+    const tag = `${major}.${minor}.${patch + 2}`;
+    const lower = `${major}.${minor}.${patch + 1}`;
+    const patched = scriptWithRaisedTagScannerPatch();
+    const run = runValidateScript(patched, { version: lower }, { GITHUB_BASE_REF: 'main' });
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toContain(lower);
+    expect(run.stdout).toContain(tag);
+    expect(run.stdout).toContain('pull request');
+    expect(run.stdout).toContain('REMOVE the `version` input');
+    for (const ok of [tag, `${major}.${minor}.${patch + 3}`]) {
+      expect([
+        ok,
+        runValidateScript(patched, { version: ok }, { GITHUB_BASE_REF: 'main' }).status,
+      ]).toEqual([ok, 0]);
+    }
   });
 
   it('lets the flag floor answer first for a version below it', () => {
