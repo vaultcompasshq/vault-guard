@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The CI `guardrails` job no longer sets up pnpm, restores a dependency cache or runs `pnpm install` before the conductor action, so no code from the pull request runs in that job before the gates (the 2026-12-09 audit's M2). The action installs the gates itself; dependencies are installed in the test, lint and bench jobs, which this job does not share a runner with. A workflow test now fails if a step that is not a checkout, a setup-node with no cache, or the co-author trailer check comes before the conductor action in any job.
 - The CI conductor action pin and the @vaultcompass/conductor devDependency move to 1.0.0, and the gate devDependencies move to dep-guard 0.22.1, vault-guard 1.15.0 and intent-guard 1.11.0, the versions conductor 1.0.0 installs by default.
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.0. The conductor, dep-guard and intent-guard pins are unchanged.
 
