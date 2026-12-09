@@ -430,7 +430,7 @@ jobs:
           # Required on pull requests: pull-request mode reads the config and
           # the baseline from the base branch, which a shallow clone does not have.
           fetch-depth: 0
-      - uses: vaultcompasshq/vault-guard@v1.15.0
+      - uses: vaultcompasshq/vault-guard@12171fbcd9653b4e0568d5bdb204fe0273ebffae # v1.15.0
         id: vault-guard
         with:
           path: .
@@ -968,7 +968,7 @@ pnpm lint
 `pnpm test` at the root builds first, because some tests spawn the built CLI
 from `dist/` and would otherwise test a stale build. See CONTRIBUTING.md.
 
-Published packages: **`@vaultcompass/vault-guard`** (CLI), **`@vaultcompass/vault-guard-core`**, **`@vaultcompass/vault-guard-mcp`**, **`@vaultcompass/vault-guard-telemetry`**.
+Published packages: **`@vaultcompass/vault-guard`** (CLI), **`@vaultcompass/vault-guard-core`**, **`@vaultcompass/vault-guard-mcp`**, **`@vaultcompass/vault-guard-telemetry`**. What a version number promises: [docs/release/stability-policy.md](./docs/release/stability-policy.md).
 
 Run the precision/recall benchmark against the labeled fixture corpus:
 

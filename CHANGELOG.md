@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The CI conductor action pin and the @vaultcompass/conductor devDependency move to 1.0.0, and the gate devDependencies move to dep-guard 0.22.1, vault-guard 1.15.0 and intent-guard 1.11.0, the versions conductor 1.0.0 installs by default.
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.0. The conductor, dep-guard and intent-guard pins are unchanged.
+- Documentation only, from the 2026-12-09 docs audit (no behaviour change). Added docs/release/stability-policy.md, which writes down what a version of vault-guard promises, and linked it from the README. The README's workflow example pins the Action by full commit SHA with the tag as a comment, as conductor's README advises.
 
 ## [1.15.0] - 2026-12-08
 
