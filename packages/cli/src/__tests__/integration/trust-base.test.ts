@@ -587,7 +587,7 @@ describe('pull-request mode (--trust-base)', () => {
       expect(JSON.parse(json.stdout)).not.toHaveProperty('trustBase');
     });
 
-    it('without the flag the text summary is byte for byte what 1.6.0 printed', async () => {
+    it('without the flag the text summary is what 1.6.0 printed, but for the closing line a plain scan now gives', async () => {
       seedBase();
       addSecret();
       commit('feature');
@@ -600,7 +600,7 @@ describe('pull-request mode (--trust-base)', () => {
         '',
         expect.stringMatching(/^ {2}🔴 src\/leak\.ts:1:21 {2}critical {2}anthropic {2}sk-a/),
         '',
-        expect.stringContaining('❌ BLOCKED: Commit blocked'),
+        expect.stringContaining('❌ BLOCKED: Scan failed -- remove the secrets listed above, then scan again'),
         '',
       ]);
     });

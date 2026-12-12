@@ -934,7 +934,7 @@ export async function scanCommand(
     const warningSummary = (): void => {
       if (diagnostics.length > 0) {
         console.error(
-          chalk.yellow(`⚠️  ${diagnostics.length} warning(s) -- run with --json for details`),
+          chalk.yellow(`⚠️  ${diagnostics.length} warning(s) -- run with --format json for details`),
         );
       }
     };
@@ -1130,7 +1130,7 @@ export async function scanCommand(
         // "here is what I found" and "here is what I never looked at".
         if (results.length > 0) {
           console.error('');
-          displayScanResults(results, blocking, displayRoot);
+          displayScanResults(results, blocking, displayRoot, staged);
         }
       });
       // Everything else this run had to say on stderr follows the block.
@@ -1144,7 +1144,7 @@ export async function scanCommand(
       return 0;
     }
 
-    displayScanResults(results, blocking, displayRoot);
+    displayScanResults(results, blocking, displayRoot, staged);
 
     if (blocking === 0) {
       // Findings exist but all sit below the gate. Say so explicitly -- a silent

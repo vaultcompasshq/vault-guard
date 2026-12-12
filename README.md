@@ -123,12 +123,19 @@ call `.cmd` hooks directly. `git.exe` does not use the `.cmd` file.
 Husky/Lefthook/pre-commit managers still use their own runners. CI runs
 `pnpm test:windows` (core + CLI unit tests, excluding hook/proxy integration).
 
-Emergency bypass (discouraged): `git commit --no-verify`.
+When the hook blocks a commit on a finding that is not a secret, record that
+decision where a reviewer can see it rather than skipping the hook: a
+`vault-guard: ignore-line` comment on the line, the path in `ignore.paths` in
+`.vault-guard.json`, or a baseline written with `vault-guard baseline --write`.
+The hook's own message names these three and no bypass flag.
 
 **What the hook says, and when.** The hook reads the scanner's exit status:
 0 lets the commit through, 1 is findings (`COMMIT BLOCKED: secrets detected in
-staged files`, with the bypass hint), 2 is a scan that could not complete (no
-bypass hint: nothing was checked). Any other status means the scanner never
+staged files`, then the next step: remove the secret or unstage the file, or
+record a finding that is not a secret with an inline directive, `ignore.paths`
+or the baseline), 2 is a scan that could not complete (nothing was checked).
+Hooks written by 1.15.0 and earlier also offered `git commit --no-verify` on
+exit 1; the current templates do not. Any other status means the scanner never
 ran, and the commit is blocked with a last line that says so, for example
 `vault-guard: the scan could not run (exit status 127), so nothing was
 checked. Likely fix: make sure node and vault-guard are on the PATH of the
@@ -864,6 +871,9 @@ vault-guard scan /path/to/project --format json
 ```
 
 Parse `summary.secrets`, `results`, and `run` as documented in **[docs/PRODUCT_SCOPE.md](./docs/PRODUCT_SCOPE.md)**.
+`summary.files` is the number of files with at least one finding (the length of `results`), not
+the number of files scanned: a clean run has `summary.files` 0 whatever it scanned. The number
+scanned is `run.files_scanned`.
 
 **`results[].file` is repository-relative**: relative to the scan root (the directory you
 scanned, or the repository root for `--staged`), with forward slashes on every platform, and
