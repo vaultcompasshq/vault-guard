@@ -73,6 +73,9 @@ export async function fixCommand(files: string[]): Promise<number> {
     console.log(chalk.bold('Summary:'));
     console.log(chalk.yellow(`  ⚠️  Files with secrets: ${filesWithSecrets}`));
     console.log(chalk.red(`  ❌ Total secrets: ${totalSecrets}`));
+    if (notFound > 0) {
+      console.log(chalk.yellow(`  ⚠️  ${files.length - notFound} file(s) checked; ${notFound} path(s) not found and not checked.`));
+    }
     console.log('');
     console.log(chalk.gray('Next steps:'));
     console.log(chalk.gray('  1. Fix the secrets listed above'));

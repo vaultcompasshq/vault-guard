@@ -88,6 +88,17 @@ describe('messages from the 2026-12-09 audit, section 4', () => {
       expect(r.code).toBe(0);
     });
 
+    it('a file with a secret and one missing: the summary says what was and was not checked', async () => {
+      write(dir, 'prod.ts', leakLine);
+
+      const r = await capture(() => fixCommand(['prod.ts', 'missing.ts']));
+
+      expect(r.err).toContain('File not found: missing.ts');
+      expect(r.log).toContain('Files with secrets: 1');
+      expect(r.log).toContain('1 file(s) checked; 1 path(s) not found and not checked.');
+      expect(r.code).toBe(1);
+    });
+
     it('every file present and clean still says all files clean', async () => {
       write(dir, 'ok.ts', 'export const x = 1;\n');
 

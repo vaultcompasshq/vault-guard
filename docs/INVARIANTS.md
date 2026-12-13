@@ -2213,7 +2213,8 @@ print the same next step, `FINDINGS_NEXT_STEP`: remove the secret or
 unstage the file, or, for a finding that is not a secret, record that where
 a reviewer can see it (a `vault-guard: ignore-line` comment, an
 `ignore.paths` entry in `.vault-guard.json`, or a baseline written with
-`vault-guard baseline --write`). No template text names `--no-verify`.
+`vault-guard baseline --write`, with `--include-critical` for a critical
+finding). No template text names `--no-verify`.
 
 A hook already installed is a file in the user's repository. The 1.15.0
 native and husky scripts and the 1.15.0 stanza are in the released tables

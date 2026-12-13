@@ -126,7 +126,8 @@ Husky/Lefthook/pre-commit managers still use their own runners. CI runs
 When the hook blocks a commit on a finding that is not a secret, record that
 decision where a reviewer can see it rather than skipping the hook: a
 `vault-guard: ignore-line` comment on the line, the path in `ignore.paths` in
-`.vault-guard.json`, or a baseline written with `vault-guard baseline --write`.
+`.vault-guard.json`, or a baseline written with `vault-guard baseline --write`
+(adding `--include-critical` for a critical finding).
 The hook's own message names these three and no bypass flag.
 
 **What the hook says, and when.** The hook reads the scanner's exit status:

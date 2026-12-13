@@ -1049,6 +1049,9 @@ describe('PreCommitHook', () => {
       expect(hookContent).toContain('vault-guard scan --staged');
       expect(hookContent).toContain('COMMIT BLOCKED');
       expect(hookContent).not.toContain('--no-verify');
+      expect(hookContent).toContain('vault-guard: ignore-line');
+      expect(hookContent).toContain('ignore.paths in .vault-guard.json');
+      expect(hookContent).toContain('vault-guard baseline --write, adding --include-critical for a critical finding');
       expect(hookContent).toContain('set -e');
     });
 
@@ -1078,7 +1081,7 @@ describe('PreCommitHook', () => {
       expect(text).not.toMatch(/bypass \(discouraged\)|bypass \^\(discouraged\^\)/i);
       expect(text).toContain('vault-guard: ignore-line');
       expect(text).toContain('ignore.paths in .vault-guard.json');
-      expect(text).toContain('vault-guard baseline --write');
+      expect(text).toContain('vault-guard baseline --write, adding --include-critical for a critical finding');
     });
 
     it('should have proper shell script structure', () => {
@@ -2251,7 +2254,9 @@ describe('PreCommitHook', () => {
         expect(committed).toBe(false);
         expect(output).toMatch(/secrets detected/i);
         expect(output).not.toContain('--no-verify');
-        expect(output).toContain('vault-guard baseline --write');
+        expect(output).toContain('vault-guard: ignore-line');
+        expect(output).toContain('ignore.paths in .vault-guard.json');
+        expect(output).toContain('vault-guard baseline --write, adding --include-critical for a critical finding');
       });
 
       it('still lets a clean scan through on exit 0', () => {
@@ -2323,7 +2328,9 @@ describe('PreCommitHook', () => {
         expect(r.committed).toBe(false);
         expect(r.output).toMatch(/COMMIT BLOCKED: secrets detected in staged files/);
         expect(r.output).not.toContain('--no-verify');
-        expect(r.output).toContain('vault-guard baseline --write');
+        expect(r.output).toContain('vault-guard: ignore-line');
+        expect(r.output).toContain('ignore.paths in .vault-guard.json');
+        expect(r.output).toContain('vault-guard baseline --write, adding --include-critical for a critical finding');
         expect(r.output).not.toMatch(/could not run/);
       });
 

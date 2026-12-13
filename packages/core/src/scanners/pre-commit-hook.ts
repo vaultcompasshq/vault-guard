@@ -317,7 +317,8 @@ const couldNotRunStatus = (statusVar: string): string =>
 const FINDINGS_NEXT_STEP =
   'Remove the secret or unstage the file, then commit again. If a finding is not a secret, ' +
   'record that where a reviewer can see it: a vault-guard: ignore-line comment on the line, ' +
-  'the path in ignore.paths in .vault-guard.json, or a baseline written with vault-guard baseline --write.';
+  'the path in ignore.paths in .vault-guard.json, or a baseline written with vault-guard baseline --write, ' +
+  'adding --include-critical for a critical finding.';
 
 /**
  * The stanza added to a foreign native hook. It is placed right after the
