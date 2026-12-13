@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-13
+
+A patch release, wording only. The pre-commit hook no longer offers
+`git commit --no-verify` when it blocks a commit on findings and names the
+recorded remedies instead; a plain `vault-guard scan` that fails no longer
+says a commit was blocked; the warning count points to `--format json`, not
+the nonexistent `--json`; and `vault-guard fix` no longer prints
+`All files clean!` after a path it could not find, and says how many files it
+checked and how many were not found. No exit status, JSON key or config key
+changes. These are correctness fixes to what the tool tells a user, which is
+what the patch rule in CONTRIBUTING.md allows a patch for. An installed hook
+keeps its old text until it is removed and reinstalled with `vault-guard
+install-hook`. The rest is CI pins and documentation.
+
 ### Fixed
 
 - The pre-commit hook no longer offers `git commit --no-verify` when it blocks a commit on findings (audit 2026-12-09, item 4e). The exit-1 line of the native script, the husky script, the stanza merged into a foreign hook and the Windows `pre-commit.cmd` companion now reads `Remove the secret or unstage the file, then commit again. If a finding is not a secret, record that where a reviewer can see it: a vault-guard: ignore-line comment on the line, the path in ignore.paths in .vault-guard.json, or a baseline written with vault-guard baseline --write, adding --include-critical for a critical finding.` Exit statuses are unchanged. A hook written by 1.15.0 is still recognised as vault-guard's (its script and stanza are added to the released tables), so `install-hook` reports it as installed and leaves it as it is, and uninstall still removes it; remove it and run `vault-guard install-hook` again to get the new text. The `.cmd` companion is rewritten on every install and takes the new text then.
@@ -25,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The CI `guardrails` job no longer sets up pnpm, restores a dependency cache or runs `pnpm install` before the conductor action, so no code from the pull request runs in that job before the gates (the 2026-12-09 audit's M2). The action installs the gates itself; dependencies are installed in the test, lint and bench jobs, which this job does not share a runner with. A workflow test now fails if a step that is not a checkout, a setup-node with no cache, or the co-author trailer check comes before the conductor action in any job.
 - The CI conductor action pin and the @vaultcompass/conductor devDependency move to 1.0.0, and the gate devDependencies move to dep-guard 0.22.1, vault-guard 1.15.0 and intent-guard 1.11.0, the versions conductor 1.0.0 installs by default.
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.0. The conductor, dep-guard and intent-guard pins are unchanged.
+- The CI conductor action pin and the @vaultcompass/conductor devDependency move to 1.2.0. The dep-guard, intent-guard and vault-guard pins are unchanged.
 - Documentation only, from the 2026-12-09 docs audit (no behaviour change). Added docs/release/stability-policy.md, which writes down what a version of vault-guard promises, and linked it from the README. The README's workflow example pins the Action by full commit SHA with the tag as a comment, as conductor's README advises.
 
 ## [1.15.0] - 2026-12-08

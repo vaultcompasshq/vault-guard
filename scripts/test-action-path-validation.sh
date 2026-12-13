@@ -202,12 +202,12 @@ assert_version_bad "1.7.00"
 # one.
 #
 # TAG_SCANNER is a SEPARATE constant from MIN_* on purpose, in this file as in
-# action.yml. Different numbers today (1.7.0 and 1.15.0), and different
+# action.yml. Different numbers today (1.7.0 and 1.15.1), and different
 # meanings: MIN_* is flag compatibility, TAG_SCANNER is the tested scanner this
 # tag ships.
 TAG_SCANNER_MAJOR=1
 TAG_SCANNER_MINOR=15
-TAG_SCANNER_PATCH=0
+TAG_SCANNER_PATCH=1
 
 # Guard: every CONSTANT copied into this file still equals the one in
 # action.yml, and is assigned there exactly once. A copy that drifts asserts the
@@ -312,27 +312,28 @@ assert_pr_version_bad() {
   fi
 }
 
-# The scanner this tag ships, and anything above it. 1.15.0 is the version
-# this tag accepts; 1.15.1 and 1.16.0 are forward pins on the patch and
+# The scanner this tag ships, and anything above it. 1.15.1 is the version
+# this tag accepts; 1.15.2 and 1.16.0 are forward pins on the patch and
 # minor arms.
-assert_pr_version_ok "1.15.0"
 assert_pr_version_ok "1.15.1"
+assert_pr_version_ok "1.15.2"
 assert_pr_version_ok "1.16.0"
 assert_pr_version_ok "2.0.0"
 assert_pr_version_ok "10.20.30"
 
 # Backward, and the shapes the first check already refuses. 1.7.0 and 1.7.1
 # clear the flag floor (still 1.7.0) but are below the tag scanner
-# (1.15.0), so the pull-request gate refuses them, as does 1.8.x, 1.9.x,
-# 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6 and 1.14.0 (the highest
-# scanner below the tag scanner, the minor arm: same major, lower minor). `1.9.1` sorts above `1.10.0` as text and must still be refused
-# numerically. The tag scanner's patch is 0, so no version sits at the same
-# major.minor below it; the patch arm is driven against a raised patch below.
+# (1.15.1), so the pull-request gate refuses them, as does 1.8.x, 1.9.x,
+# 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0 and 1.15.0 (the highest
+# scanner below the tag scanner, the patch arm: same major and minor, lower patch; 1.14.0 is the minor arm). `1.9.1` sorts above `1.10.0` as text and must still be refused
+# numerically. The patch arm is also driven against a raised patch below, as it
+# was when the tag scanner's patch was 0 and no version sat below it.
 assert_pr_version_bad "1.13.3"
 assert_pr_version_bad "1.13.4"
 assert_pr_version_bad "1.13.5"
 assert_pr_version_bad "1.13.6"
 assert_pr_version_bad "1.14.0"
+assert_pr_version_bad "1.15.0"
 assert_pr_version_bad "1.13.2"
 assert_pr_version_bad "1.13.1"
 assert_pr_version_bad "1.13.0"
@@ -371,7 +372,8 @@ if ! version_at_least "1.10.0" 1 8 0; then
 fi
 
 # The same-minor-lower-patch arm, against a tag scanner whose patch is raised
-# by 2 (the shipped patch is 0, so the shipped constants cannot reach it).
+# by 2 (written when the shipped patch was 0 and the shipped constants could not
+# reach it).
 if version_at_least "${TAG_SCANNER_MAJOR}.${TAG_SCANNER_MINOR}.$(( TAG_SCANNER_PATCH + 1 ))" \
   "${TAG_SCANNER_MAJOR}" "${TAG_SCANNER_MINOR}" "$(( TAG_SCANNER_PATCH + 2 ))"; then
   printf 'a version one patch below a raised tag scanner was accepted on a pull request\n' >&2
