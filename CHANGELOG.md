@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.1, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.1 commit. The conductor, dep-guard and intent-guard pins are unchanged.
+- vault-guard init now writes the github/codeql-action upload-sarif pin at v4.39.6 (was v4.39.1), matching the repository's own workflows.
 
 ## [1.15.1] - 2026-12-13
 
