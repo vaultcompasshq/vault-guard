@@ -45,8 +45,8 @@ importers:
         specifier: ^8.72.1
         version: 8.72.1(eslint@10.14.0)(typescript@5.9.3)
       '@vaultcompass/conductor':
-        specifier: 1.0.0
-        version: 1.0.0
+        specifier: 1.2.0
+        version: 1.2.0
       '@vaultcompass/dep-guard':
         specifier: 0.22.1
         version: 0.22.1
@@ -1168,8 +1168,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@vaultcompass/conductor@1.0.0':
-    resolution: {integrity: sha512-ogE/zNHBYLtuwjB+9jletTArCpxb2eJe1h4nAIMf7wFXNXvhr4RA8+WNdW3x3pIdCzTKXiK2jcrV8z3QktOtyA==}
+  '@vaultcompass/conductor@1.2.0':
+    resolution: {integrity: sha512-2selDP/qBQvI7mkICNeFgrF5VpVj4u9NCqnbb7IdKpIqepAJloqu+DDZmL6BJ7ImGoNBbVE98auIpBruNv5O6Q==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -3650,7 +3650,7 @@ snapshots:
   '@unrs/resolver-binding-win32-x64-msvc@1.12.2':
     optional: true
 
-  '@vaultcompass/conductor@1.0.0':
+  '@vaultcompass/conductor@1.2.0':
     dependencies:
       ajv: 8.20.0
       commander: 12.1.0
