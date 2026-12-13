@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- vault-guard init now writes the github/codeql-action upload-sarif pin at v4.39.6 (was v4.39.1), matching the repository's own workflows.
+
 ## [1.15.1] - 2026-12-13
 
 A patch release, wording only. The pre-commit hook no longer offers
