@@ -58,7 +58,7 @@ export async function fixCommand(files: string[]): Promise<number> {
     // would be a claim about a file nobody read (audit 2026-12-09, item 4c).
     // The exit status is unchanged in this patch; only the wording is.
     if (notFound === files.length) {
-      console.log(chalk.yellow(`⚠️  Nothing was checked: ${notFound === 1 ? 'the file named was' : 'none of the files named were'} not found.\n`));
+      console.log(chalk.yellow(`⚠️  Nothing was checked: ${notFound === 1 ? 'the file named was not found' : 'none of the files named were found'}.\n`));
     } else if (notFound > 0) {
       console.log(
         chalk.yellow(
