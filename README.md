@@ -444,7 +444,7 @@ jobs:
           path: .
           format: sarif
           sarif-output: vault-guard-results.sarif
-      - uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         # Guarded on the output being non-empty: a run that could not scan at
         # all writes no document, and handing that empty file to the uploader
         # fails the job with a parse error on top of the real message. And not
