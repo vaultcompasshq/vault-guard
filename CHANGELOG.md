@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The pre-commit hook no longer offers `git commit --no-verify` when it blocks a commit on findings (audit 2026-12-09, item 4e). The exit-1 line of the native script, the husky script, the stanza merged into a foreign hook and the Windows `pre-commit.cmd` companion now reads `Remove the secret or unstage the file, then commit again. If a finding is not a secret, record that where a reviewer can see it: a vault-guard: ignore-line comment on the line, the path in ignore.paths in .vault-guard.json, or a baseline written with vault-guard baseline --write, adding --include-critical for a critical finding.` Exit statuses are unchanged. A hook written by 1.15.0 is still recognised as vault-guard's (its script and stanza are added to the released tables), so `install-hook` reports it as installed and leaves it as it is, and uninstall still removes it; remove it and run `vault-guard install-hook` again to get the new text. The `.cmd` companion is rewritten on every install and takes the new text then.
+- `vault-guard scan` on a directory or a file no longer ends with `Commit blocked -- remove secrets before pushing`, since no commit is involved (audit 2026-12-09, item 4a). A plain scan that fails now ends with `BLOCKED: Scan failed -- remove the secrets listed above, then scan again`. `scan --staged`, the scan the hook runs, keeps the commit wording. Exit statuses are unchanged.
+- The text-mode warning count said `run with --json for details`, but `scan` has no `--json` option and rejects it as unknown (audit 2026-12-09, item 4b). It now says `run with --format json for details`.
+- `vault-guard fix` with a path that does not exist printed `File not found` and then `All files clean!` (audit 2026-12-09, item 4c). It no longer prints the success line over a file it did not read: when nothing named exists it says nothing was checked, and when some paths are missing it says how many files were checked and how many were not found. The exit status is unchanged (0 when no secret was found, 1 when one was).
+
+### Documentation
+
+- `summary.files` in JSON output is the number of files with at least one finding (the length of `results`), not the number of files scanned, which is `run.files_scanned`; a clean run has `summary.files` 0 (audit 2026-12-09, item 4d, which read the two as inconsistent). Both values are correct and unchanged; the README and docs/PRODUCT_SCOPE.md now say what each counts, and a test pins them on a run where they differ.
+- README, docs/THREAT_MODEL.md and docs/INVARIANTS.md no longer quote the bypass hint as the hook's advice, and INVARIANTS.md has a section for the hook's findings message.
+
 ### Changed
 
 - SECURITY.md: the supported version is the latest published minor (1.15.x), as in the sibling repositories; it used to say all of 1.x. Earlier minors are not patched.

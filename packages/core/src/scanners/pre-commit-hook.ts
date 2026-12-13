@@ -84,12 +84,16 @@ const RELEASED_SCRIPT_SHA256: readonly string[] = [
   '4c1c2dc8935e4845ead584ff695600b2f36489648859abe82ab862fb7bff4b55',
   // native, 1.9.0 to 1.14.0
   'ac7d22b5b6d5db2991ef91198fbc1c0e3d92fc656868d3d88a653c99abcd3d15',
+  // native, 1.15.0
+  '8b5f53ef9054a69ac84236d36c63d3e4e5e8f9e715d88729d793f17082e230cb',
   // husky, 1.0.0 to 1.4.3
   'a22adc057011bfd5c78fd6f97890f056361c8d507b3e6a9822ab9750f1e81840',
   // husky, 1.4.4 to 1.4.5
   'a562b7f801f2b1a4b2134789b7c66775ea09f017fadaf257750cff848578f466',
   // husky, 1.4.6 to 1.14.0
   '3e3cba67d78e085b19d1d4127dd9858afe4ec5626c21a730d8eac52279557316',
+  // husky, 1.15.0
+  '0930377a2f1e030d223278885c57c3fee53babd6c32f4d0f85233b524a503409',
 ];
 
 /**
@@ -300,6 +304,23 @@ const couldNotRunStatus = (statusVar: string): string =>
   'Likely fix: make sure node and vault-guard are on the PATH of the shell that ran git, then commit again.';
 
 /**
+ * What every template prints under `COMMIT BLOCKED: secrets detected` (exit 1).
+ * It names the remedies vault-guard documents and nothing else: fix the file,
+ * or, for a finding that is not a secret, record that decision where a
+ * reviewer can see it (an inline directive, an `ignore.paths` entry, a
+ * baseline). No line names a bypass flag: skipping the hook leaves no trace
+ * of the decision and skips the check for every other file in the commit
+ * (audit 2026-12-09, item 4e). Shell and cmd text alike: it holds no double
+ * quote, no `$`, no parenthesis and no `%`, so it is safe inside a POSIX
+ * `echo "..."` and inside a cmd `if errorlevel 1 ( ... )` block.
+ */
+const FINDINGS_NEXT_STEP =
+  'Remove the secret or unstage the file, then commit again. If a finding is not a secret, ' +
+  'record that where a reviewer can see it: a vault-guard: ignore-line comment on the line, ' +
+  'the path in ignore.paths in .vault-guard.json, or a baseline written with vault-guard baseline --write, ' +
+  'adding --include-critical for a critical finding.';
+
+/**
  * The stanza added to a foreign native hook. It is placed right after the
  * shebang (see mergeStanza), so it runs before the foreign hook's own
  * commands and a trailing `exit 0` or `exec` there cannot skip it. On success
@@ -317,7 +338,7 @@ if command -v vault-guard >/dev/null 2>&1; then
       echo "   See the message above for what went unexamined. This commit has not been checked."
     elif [ "$vault_guard_status" -eq 1 ]; then
       echo "❌ COMMIT BLOCKED: secrets detected in staged files"
-      echo "💡 Fix or unstage, then retry. Emergency bypass (discouraged): git commit --no-verify"
+      echo "💡 ${FINDINGS_NEXT_STEP}"
     else
       echo "❌ COMMIT BLOCKED: vault-guard could not run"
       echo "${couldNotRunStatus('vault_guard_status')}"
@@ -359,6 +380,8 @@ function mergeStanza(text: string): string {
 const RELEASED_STANZA_SHA256: readonly string[] = [
   // native 1.13.1 to 1.14.0, and husky 1.13.2 to 1.14.0 (1.13.1 husky appended LEGACY_HUSKY_APPEND instead)
   'bf29511d37d34ceb01ffd8c8a003b80453e9a1a801af5eab6557efc5993e08b3',
+  // native and husky 1.15.0
+  '04ca8d7713af5fc515e693ad0e21dd5906570dc42b82ced2417f3c762dd5b455',
 ];
 
 /**
@@ -529,7 +552,7 @@ echo ""
 if [ "$status" -eq 2 ]; then
   # Exit 2 means vault-guard could not finish the scan, not that it found
   # something. Claiming secrets were detected would be false, and offering
-  # --no-verify beside it would recommend skipping a check that never ran.
+  # a bypass beside it would recommend skipping a check that never ran.
   echo "❌ COMMIT BLOCKED: vault-guard could not complete the scan"
   echo "   See the message above for what went unexamined. This commit has not been checked."
   exit 1
@@ -537,7 +560,7 @@ fi
 
 if [ "$status" -eq 1 ]; then
   echo "❌ COMMIT BLOCKED: secrets detected in staged files"
-  echo "💡 Fix or unstage, then retry. Emergency bypass (discouraged): git commit --no-verify"
+  echo "💡 ${FINDINGS_NEXT_STEP}"
   exit 1
 fi
 
@@ -573,7 +596,7 @@ if errorlevel 2 (
 if errorlevel 1 (
   echo.
   echo ❌ COMMIT BLOCKED: secrets detected in staged files
-  echo 💡 Fix or unstage, then retry. Emergency bypass ^(discouraged^): git commit --no-verify
+  echo 💡 ${FINDINGS_NEXT_STEP}
   exit /b 1
 )
 
@@ -600,7 +623,7 @@ vault-guard scan --staged || status=$?
 
 if [ "$status" -eq 2 ]; then
   # Could not finish the scan, as opposed to finding something. No
-  # --no-verify hint here: the check never ran, so bypassing it is not the
+  # bypass hint here: the check never ran, so bypassing it is not the
   # remedy. See the native template for the same reasoning.
   echo ""
   echo "❌ COMMIT BLOCKED: vault-guard could not complete the scan"
@@ -611,7 +634,7 @@ fi
 if [ "$status" -eq 1 ]; then
   echo ""
   echo "❌ COMMIT BLOCKED: secrets detected in staged files"
-  echo "💡 git commit --no-verify to bypass (discouraged)"
+  echo "💡 ${FINDINGS_NEXT_STEP}"
   exit 1
 fi
 

@@ -1310,11 +1310,17 @@ export function scanFiles(
  * `base` defaults to `process.cwd()`. A `--staged` run passes the repository
  * root, because its findings can sit above the directory the hook ran from
  * and would otherwise print as absolute machine paths.
+ *
+ * `staged` is true only on a `--staged` run, the scan a pre-commit hook
+ * makes: only there does the closing line speak of a commit. A plain scan
+ * of a directory or a file involves no commit, so it says the scan failed
+ * (audit 2026-12-09, item 4a).
  */
 export function displayScanResults(
   results: ScanResult[],
   blocking?: number,
   base: string = process.cwd(),
+  staged = false,
 ): void {
   if (results.length === 0) {
     console.log(chalk.green.bold('✅ SUCCESS:'), chalk.white('No secrets found\n'));
@@ -1385,7 +1391,14 @@ export function displayScanResults(
   }
   if (counts.demoted_matches > 0 || counts.match_groups > 0) console.log('');
   if (willBlock) {
-    console.log(chalk.red.bold('❌ BLOCKED:'), chalk.white('Commit blocked -- remove secrets before pushing\n'));
+    console.log(
+      chalk.red.bold('❌ BLOCKED:'),
+      chalk.white(
+        staged
+          ? 'Commit blocked -- remove secrets before pushing\n'
+          : 'Scan failed -- remove the secrets listed above, then scan again\n',
+      ),
+    );
   }
 }
 

@@ -156,9 +156,9 @@ takes several) that does not exist. An incomplete run has:
 - on stderr, in every output format, each file, the reason, and the exact
   `ignore.paths` entry that would declare it;
 - the installed pre-commit hooks report exit 2 as an incomplete scan rather
-  than a detection, and deliberately omit the `--no-verify` hint they give
-  for a real finding: the check did not run, so bypassing it is not the
-  remedy.
+  than a detection, and name no bypass: the check did not run, so bypassing
+  it is not the remedy. For a real finding they name the recorded remedies
+  (an inline directive, `ignore.paths`, the baseline), not a bypass flag.
 
 A staged **submodule** pointer is not an unreadable file. Its index entry is
 a gitlink with no blob behind it, so `--ignore-submodules=all` excludes it

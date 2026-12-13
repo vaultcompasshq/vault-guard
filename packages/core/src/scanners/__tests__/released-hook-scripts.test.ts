@@ -11,9 +11,9 @@ interface ReleasedScript {
 }
 
 // The whole scripts released versions wrote, as rendered by install-hook from
-// the published packages (1.0.0, 1.3.0, 1.4.0, 1.4.4, 1.4.6, 1.9.0 and 1.12.0,
-// native and husky; the newest of each is what every release through 1.14.0
-// wrote). Read from a checked-in fixture so that dropping any released hash
+// the published packages (1.0.0, 1.3.0, 1.4.0, 1.4.4, 1.4.6, 1.9.0, 1.12.0 and
+// 1.15.0, native and husky; 1.15.0 is the last release whose exit-1 line
+// offered the bypass flag). Read from a checked-in fixture so that dropping any released hash
 // from the ownership table turns this file red.
 const fixture = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'fixtures', 'released-hook-scripts.json'), 'utf8'),
@@ -30,9 +30,11 @@ describe('hook scripts released versions wrote', () => {
       'native 1.4.0 to 1.4.5',
       'native 1.4.6 to 1.8.1',
       'native 1.9.0 to 1.14.0',
+      'native 1.15.0',
       'husky 1.0.0 to 1.4.3',
       'husky 1.4.4 to 1.4.5',
       'husky 1.4.6 to 1.14.0',
+      'husky 1.15.0',
     ]);
   });
 
@@ -82,7 +84,7 @@ describe('hook stanzas released versions merged', () => {
   ).stanzas.map(s => ({ ...s, text: s.lines.join('\n') }));
 
   it('has every released stanza', () => {
-    expect(stanzas.map(s => s.versions)).toEqual(['1.13.1 to 1.14.0']);
+    expect(stanzas.map(s => s.versions)).toEqual(['1.13.1 to 1.14.0', '1.15.0']);
   });
 
   it.each(stanzas.map(s => [s.versions, s] as const))('the %s stanza fixture is the released bytes', (_label, s) => {

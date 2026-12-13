@@ -2178,8 +2178,8 @@ stub `vault-guard` and no node: `vault-guard on PATH but no node (status
 127): blocks a clean commit and says the scan could not run` (a stub whose
 shebang is `#!/usr/bin/env node`, so the 127 is the shell's own), `status
 %i (%s): blocks and says the scan could not run, with the status` (126, 3
-and a SIGTERM, 143), `status 1 is still findings, with the existing
-message`, `status 2 keeps its meaning: the scan could not complete, and no
+and a SIGTERM, 143), `status 1 is still findings, with the supported
+remedies and no bypass hint`, `status 2 keeps its meaning: the scan could not complete, and no
 bypass hint`, `status 0 lets the commit through`, `vault-guard not on PATH:
 blocks, and the last line has the same shape and no bypass hint`. The
 five could-not-run cases of each template (15 in all) were red against the
@@ -2199,3 +2199,39 @@ is scanned and nothing is said. That is husky's design, and it is stated in
 the README; the native hook lives in the common git directory and runs in
 every worktree.
 
+
+## The hook's findings message names the recorded remedies, never a bypass flag
+
+Through 1.15.0 the exit-1 line of every hook template ended with an
+"emergency bypass (discouraged)" pointer to `git commit --no-verify` (audit
+2026-12-09, item 4e). A bypass skips the check for every file in the commit
+and leaves no trace of why.
+
+**The rule:** on status 1 the native script, the husky script, the stanza
+merged into a foreign hook and the Windows `pre-commit.cmd` companion all
+print the same next step, `FINDINGS_NEXT_STEP`: remove the secret or
+unstage the file, or, for a finding that is not a secret, record that where
+a reviewer can see it (a `vault-guard: ignore-line` comment, an
+`ignore.paths` entry in `.vault-guard.json`, or a baseline written with
+`vault-guard baseline --write`, with `--include-critical` for a critical
+finding). No template text names `--no-verify`.
+
+A hook already installed is a file in the user's repository. The 1.15.0
+native and husky scripts and the 1.15.0 stanza are in the released tables
+(`RELEASED_SCRIPT_SHA256`, `RELEASED_STANZA_SHA256`), so such a hook is
+still `owned` or `merged`: `install-hook` reports it as installed and
+changes no byte, and the uninstallers still remove it. The `.cmd`
+companion is rewritten on every install, so it takes the new text then.
+
+**Enforced by:** `FINDINGS_NEXT_STEP` in
+`packages/core/src/scanners/pre-commit-hook.ts`; `pre-commit-hook.test.ts`,
+`the %s text names no bypass flag and names the inline directive,
+ignore.paths and the baseline` (native, husky, stanza, `.cmd`), the status-1
+cases of both commit-driving blocks, and the block `a hook written by 1.15.0
+is still vault-guard's after the exit-1 text changed`;
+`released-hook-scripts.test.ts`, which reads the 1.15.0 bytes, rendered by
+`install-hook` from the published 1.15.0 package, from
+`fixtures/released-hook-scripts.json`.
+
+**Known limits.** A hook written by 1.15.0 or earlier keeps its old text
+until it is removed and installed again, as for the 1.15.0 change above.
