@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'crypto';
 import { SecretScanner } from '../secret-scanner';
 import { cleanPemToken, declinedBy1134, isPemHeaderWithoutBody, isPlaceholderSecret } from '../../utils/placeholder';
+import { defaultScanClock } from '../../utils/scan-clock';
 import { randomBody } from './pem-test-bodies';
 
 const scanner = new SecretScanner({});
@@ -412,29 +413,44 @@ describe('isLowVariety counts code points, as a Set of the string does', () => {
 
 describe('the second path stays cheap where 1.13.4 declined at once', () => {
   const code = 'const value = computeSomething(first, second) + other.property.access(third); // trailing comment\n';
-  // CPU time per call, repeated until at least 50 ms have been counted. On
-  // Windows process.cpuUsage() advances in ticks of about 15.6 ms, so a single
-  // fast call can read as 0 and turn the ratio below into Infinity.
-  function cpuMs(fn: () => void): number {
-    const t0 = process.cpuUsage();
-    let calls = 0;
-    let ms = 0;
-    do {
-      fn();
-      calls++;
-      const u = process.cpuUsage(t0);
-      ms = (u.user + u.system) / 1000;
-    } while (ms < 50);
-    return ms / calls;
-  }
+  // The clock of the per-file scan budget: this thread's CPU time where the
+  // runtime has a stable per-thread clock, so work on other threads (concurrent
+  // garbage collection, the test runner) is not counted against either side;
+  // process CPU time otherwise.
+  const clock = defaultScanClock();
+  // One round calls the two functions alternately, one call each in turn, until
+  // each side has counted at least 50 ms. A noisy neighbour then slows both sides
+  // alike, where a block of one side followed by a block of the other let it land
+  // on one side only. On Windows the clock advances in ticks of about 15.6 ms, so
+  // one call can read as 0 or as a whole tick; summed over many calls the ticks
+  // average out, and neither side can read as 0 overall. Each side keeps its best
+  // round (noise only ever adds time), over 7 rounds.
   function ratio(text: string): number {
     const offsets: number[] = [];
     for (let at = text.indexOf(HDR); at >= 0; at = text.indexOf(HDR, at + HDR.length)) offsets.push(at + HDR.length);
+    const runOld = (): void => offsets.forEach(o => declinedBy1134(text, o));
+    const runNow = (): void => offsets.forEach(o => isPemHeaderWithoutBody(text, o));
+    const timed = (fn: () => void): number => {
+      const t0 = clock.cpuMs();
+      fn();
+      return clock.cpuMs() - t0;
+    };
+    // One untimed call each, so neither side pays for compilation.
+    runOld();
+    runNow();
     let old = Infinity;
     let now = Infinity;
-    for (let r = 0; r < 5; r++) {
-      old = Math.min(old, cpuMs(() => offsets.forEach(o => declinedBy1134(text, o))));
-      now = Math.min(now, cpuMs(() => offsets.forEach(o => isPemHeaderWithoutBody(text, o))));
+    for (let r = 0; r < 7; r++) {
+      let oldMs = 0;
+      let nowMs = 0;
+      let calls = 0;
+      do {
+        oldMs += timed(runOld);
+        nowMs += timed(runNow);
+        calls++;
+      } while (oldMs < 50 || nowMs < 50);
+      old = Math.min(old, oldMs / calls);
+      now = Math.min(now, nowMs / calls);
     }
     return now / old;
   }
