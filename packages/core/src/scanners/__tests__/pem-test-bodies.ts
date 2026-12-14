@@ -97,3 +97,28 @@ export function rsaBody(seed: number, bits = 2048): string {
   const jwk = { kty: 'RSA', n: u(p * q), e: u(e), d: u(d), p: u(p), q: u(q), dp: u(d % (p - 1n)), dq: u(d % (q - 1n)), qi: u(modInverse(q, p)) };
   return createPrivateKey({ key: jwk, format: 'jwk' }).export({ type: 'pkcs8', format: 'der' }).toString('base64');
 }
+
+/** The 16 bytes every Ed448 PKCS8 key opens with (RFC 8410): the 57-byte seed follows. */
+const ED448_PKCS8_PREFIX = Buffer.from('3047020100300506032b6571043b0439', 'hex');
+
+/** The base64 body of a fixed Ed448 PKCS8 key: 100 characters, ending in `==`. */
+export function ed448Body(seed: number): string {
+  return Buffer.concat([ED448_PKCS8_PREFIX, testBytes(57, `ed448-${seed}`)]).toString('base64');
+}
+
+/** The base64 body of a fixed EC P-521 key, as PKCS8 or SEC1, with its public key, as Node writes one. */
+export function ecP521Body(seed: number, type: 'pkcs8' | 'sec1' = 'pkcs8'): string {
+  const d = testBytes(66, `ec-p521-${seed}`);
+  d[0] &= 0x01;
+  const ecdh = createECDH('secp521r1');
+  ecdh.setPrivateKey(d);
+  const pub = ecdh.getPublicKey();
+  const jwk = {
+    kty: 'EC',
+    crv: 'P-521',
+    d: d.toString('base64url'),
+    x: pub.subarray(1, 67).toString('base64url'),
+    y: pub.subarray(67, 133).toString('base64url'),
+  };
+  return createPrivateKey({ key: jwk, format: 'jwk' }).export({ type, format: 'der' }).toString('base64');
+}

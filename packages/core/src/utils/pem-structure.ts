@@ -73,13 +73,19 @@ const B64_VALUE = ((): Uint8Array => {
   return t;
 })();
 
-/** The bytes of a base64 body, or null when it is not base64 throughout (a `=` is padding at the end only). */
+/**
+ * The bytes of a base64 body, or null when it is not base64 throughout. Up to two
+ * `=` are padding at the very end only, and the padding may be short or missing: a
+ * pad line folded onto a line of its own (a lone `=`) is not part of the joined
+ * body, so a body that ended in `==` arrives with one. A `=` anywhere else, or a
+ * count of data characters that is 1 more than a multiple of 4 (no byte count
+ * gives that), is not base64.
+ */
 function decodeBase64(b64: string): Uint8Array | null {
   if (b64.length > STRUCTURE_MAX_CHARS) return null;
   let end = b64.length;
   if (end > 0 && b64.charCodeAt(end - 1) === 61) end--;
   if (end > 0 && b64.charCodeAt(end - 1) === 61) end--;
-  if (end < b64.length && b64.length % 4 !== 0) return null;
   if (end % 4 === 1) return null;
   const out = new Uint8Array(Math.floor(end / 4) * 3 + (end % 4 === 0 ? 0 : (end % 4) - 1));
   let acc = 0;

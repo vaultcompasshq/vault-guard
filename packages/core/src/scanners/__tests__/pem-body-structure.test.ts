@@ -1,7 +1,7 @@
 import { createPrivateKey } from 'crypto';
 import { SecretScanner } from '../secret-scanner';
 import { isPemHeaderWithoutBody } from '../../utils/placeholder';
-import { ecP256Body, ed25519Body, randomBody, rsaBody, testBytes } from './pem-test-bodies';
+import { ecP256Body, ecP521Body, ed25519Body, ed448Body, randomBody, rsaBody, testBytes } from './pem-test-bodies';
 
 /**
  * Issue 293. The second path (keys folded narrower than 40 columns) declines a
@@ -226,5 +226,35 @@ describe('the structure each label must decode to', () => {
     const marked = overwrite(ed25519Body(2), 40, 'FAKE');
     const text = `${fold(marked, 16).join('\n')}\n`;
     expect(isPemHeaderWithoutBody(`xx\n${text}`, 2)).toBe(true);
+  });
+});
+
+describe('a body whose padding is folded onto a line of its own', () => {
+  // A body ending in `==` folded so that its last line is a lone `=`: that line is
+  // padding, not part of the joined body, which is then one short of a multiple of 4.
+  const ed448 = overwrite(ed448Body(1), 30, 'FAKE');
+  const p521 = overwrite(ecP521Body(1), 60, 'FAKE');
+  const sec1 = overwrite(ecP521Body(1, 'sec1'), 20, 'FAKE');
+  it('the bodies end in "==" and are the keys they say', () => {
+    expect(ed448).toHaveLength(100);
+    for (const b of [ed448, p521, sec1]) expect(b.endsWith('==')).toBe(true);
+    expect(createPrivateKey({ key: Buffer.from(ed448Body(1), 'base64'), format: 'der', type: 'pkcs8' }).asymmetricKeyType).toBe('ed448');
+    expect(createPrivateKey({ key: Buffer.from(ecP521Body(1), 'base64'), format: 'der', type: 'pkcs8' }).asymmetricKeyType).toBe('ec');
+    expect(createPrivateKey({ key: Buffer.from(ecP521Body(1, 'sec1'), 'base64'), format: 'der', type: 'sec1' }).asymmetricKeyType).toBe('ec');
+  });
+  it.each([
+    ['Ed448 PKCS8 at width 33', '', ed448, 33],
+    ['EC P-521 PKCS8 at width 17', '', p521, 17],
+    ['EC P-521 PKCS8 at width 19', '', p521, 19],
+    ['EC P-521 SEC1 at width 13', 'EC ', sec1, 13],
+    ['EC P-521 SEC1 at width 23', 'EC ', sec1, 23],
+  ])('%s, with FAKE written in, is reported', (_name, label, b64, w) => {
+    const lines = fold(b64, w);
+    expect(lines[lines.length - 1]).toBe('=');
+    expect(reported(armor(label, lines))).toBe(true);
+  });
+  it('a body with a stray "=" in the middle is still not a structure', () => {
+    const b = `${ed448.slice(0, 48)}=${ed448.slice(49)}`;
+    expect(reported(armor('', fold(b, 33)))).toBe(false);
   });
 });
