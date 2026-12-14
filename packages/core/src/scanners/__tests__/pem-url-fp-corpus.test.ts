@@ -1,7 +1,6 @@
-import { generateKeyPairSync } from 'crypto';
 import { SecretScanner } from '../secret-scanner';
 import { cleanPemToken, declinedBy1134, isPemHeaderWithoutBody, isPlaceholderSecret } from '../../utils/placeholder';
-import { randomBody } from './pem-test-bodies';
+import { ecP256Body, ed25519Body, randomBody, rsaBody } from './pem-test-bodies';
 
 const scanner = new SecretScanner({});
 const PEM_RULE = 'ssh-private-key';
@@ -104,16 +103,20 @@ const REAL_URLS: Array<[string, string]> = [
   ['a password that merely starts with null', 'REDIS_URL=redis://:nullable9Kq8vZ3p@cache.acme.io:6379'],
 ];
 
+/**
+ * Fixed keys, the same on every run (issue 293: keys generated afresh each run
+ * made this test fail about once in 33,000 runs, when an Ed25519 body held
+ * `fake` by chance). Seed 95975 is an Ed25519 key whose base64 holds `FAKE`.
+ */
 function realKeys(): Array<[string, string]> {
   const out: Array<[string, string]> = [];
-  const enc = { type: 'pkcs8', format: 'pem' } as const;
   const pairs: Array<[string, string]> = [
-    ['rsa', generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: enc, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey],
-    ['ec', generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: enc, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey],
-    ['ed25519', generateKeyPairSync('ed25519', { privateKeyEncoding: enc, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey],
+    ['rsa', rsaBody(1)],
+    ['ec', ecP256Body(1)],
+    ['ed25519', ed25519Body(1)],
+    ['ed25519 holding FAKE by chance', ed25519Body(95975)],
   ];
-  for (const [kind, pem] of pairs) {
-    const b64 = pem.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '');
+  for (const [kind, b64] of pairs) {
     for (const w of [8, 12, 16, 32, 64, 76]) out.push([`${kind} folded at ${w}`, wrap(fold(b64, w))]);
     out.push([`${kind} on one line`, wrap([b64])]);
     out.push([`${kind} without a footer, folded at 64`, [HDR, ...fold(b64, 64)].join('\n') + '\n']);
