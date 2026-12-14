@@ -1,5 +1,6 @@
 import { SecretScanner } from '../secret-scanner';
 import { cleanPemToken, declinedBy1134, isPemHeaderWithoutBody, isPlaceholderSecret } from '../../utils/placeholder';
+import { defaultScanClock } from '../../utils/scan-clock';
 import { ecP256Body, ed25519Body, randomBody, rsaBody } from './pem-test-bodies';
 
 const scanner = new SecretScanner({});
@@ -415,40 +416,58 @@ describe('isLowVariety counts code points, as a Set of the string does', () => {
 
 describe('the second path stays cheap where 1.13.4 declined at once', () => {
   const code = 'const value = computeSomething(first, second) + other.property.access(third); // trailing comment\n';
-  // CPU time per call, repeated until at least 50 ms have been counted. On
-  // Windows process.cpuUsage() advances in ticks of about 15.6 ms, so a single
-  // fast call can read as 0 and turn the ratio below into Infinity.
-  function cpuMs(fn: () => void): number {
-    const t0 = process.cpuUsage();
-    let calls = 0;
-    let ms = 0;
-    do {
-      fn();
-      calls++;
-      const u = process.cpuUsage(t0);
-      ms = (u.user + u.system) / 1000;
-    } while (ms < 50);
-    return ms / calls;
-  }
+  // The clock of the per-file scan budget: this thread's CPU time where the
+  // runtime has a stable per-thread clock, so work on other threads (concurrent
+  // garbage collection, the test runner) is not counted against either side;
+  // process CPU time otherwise. On Windows either clock advances in ticks of
+  // about 15.6 ms, so a reading can be off by up to one tick in either
+  // direction, and every timed span below is made long against the tick.
+  const clock = defaultScanClock();
+  // Calibration: call the 1.13.4 function until the calls read at least 400 ms,
+  // and keep that call count N. Each round then times one unbroken batch of N
+  // calls of each side, the 1.13.4 function first, so both sides do the same
+  // work and a slow stretch of a shared runner is more likely to touch both. A
+  // batch of the 1.13.4 function is about 400 ms (at least 400 ms less two
+  // ticks), so on a 15.6 ms tick each reading is within about 4% of the time
+  // spent and the ratio within about 9%: the measured ratios (about 1.2 to 1.3,
+  // 1.05 to 1.2 and 0.9 to 1.12) stay under about 1.41, 1.31 and 1.22 against
+  // bounds of 1.5, 2 and 1.5. Each side keeps its shortest batch of 3 rounds,
+  // since a neighbour only adds time to a batch, though the tick can also take
+  // some away.
   function ratio(text: string): number {
     const offsets: number[] = [];
     for (let at = text.indexOf(HDR); at >= 0; at = text.indexOf(HDR, at + HDR.length)) offsets.push(at + HDR.length);
+    const runOld = (): void => offsets.forEach(o => declinedBy1134(text, o));
+    const runNow = (): void => offsets.forEach(o => isPemHeaderWithoutBody(text, o));
+    const batch = (fn: () => void, n: number): number => {
+      const t0 = clock.cpuMs();
+      for (let i = 0; i < n; i++) fn();
+      return clock.cpuMs() - t0;
+    };
+    // The calibration also compiles the 1.13.4 function; one untimed call compiles the other.
+    const t0 = clock.cpuMs();
+    let n = 0;
+    do {
+      runOld();
+      n++;
+    } while (clock.cpuMs() - t0 < 400);
+    runNow();
     let old = Infinity;
     let now = Infinity;
-    for (let r = 0; r < 5; r++) {
-      old = Math.min(old, cpuMs(() => offsets.forEach(o => declinedBy1134(text, o))));
-      now = Math.min(now, cpuMs(() => offsets.forEach(o => isPemHeaderWithoutBody(text, o))));
+    for (let r = 0; r < 3; r++) {
+      old = Math.min(old, batch(runOld, n));
+      now = Math.min(now, batch(runNow, n));
     }
     return now / old;
   }
   const mk = (unit: string, size: number): string => unit.repeat(Math.ceil(size / unit.length));
   it('header labels followed by code: within 1.5x of the 1.13.4 function alone', () => {
     expect(ratio(mk(`x = '${HDR}';\n${code.repeat(6)}`, 2e6))).toBeLessThan(1.5);
-  });
+  }, 60_000);
   it('a long run of spaces after a header: within 2x', () => {
     expect(ratio(mk(`${HDR}\n${' '.repeat(8000)}x\n`, 2e6))).toBeLessThan(2);
-  });
+  }, 60_000);
   it('a long run of ". . ." after a header: within 1.5x', () => {
     expect(ratio(mk(`${HDR}\n${'. '.repeat(3000)}\n`, 2e6))).toBeLessThan(1.5);
-  });
+  }, 60_000);
 });
