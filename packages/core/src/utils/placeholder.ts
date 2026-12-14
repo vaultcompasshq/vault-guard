@@ -20,6 +20,8 @@
  * by chance.
  */
 
+import { isCompleteKeyStructure, pemKindBefore, type PemKind } from './pem-structure';
+
 /** Unambiguous placeholder markers -- applied to all patterns. */
 const STANDARD_MARKERS: readonly string[] = [
   'example',
@@ -70,6 +72,14 @@ const AGGRESSIVE_MARKERS: readonly string[] = [
   'your_', // your_google_places_key, your_api_key_here
   'your-', // your-anthropic-api-key -- hyphen form is just as common in docs
 ];
+
+/** True when `v`, already lower-cased, holds one of the standard markers. */
+function hasStandardMarker(v: string): boolean {
+  for (const marker of STANDARD_MARKERS) {
+    if (v.includes(marker)) return true;
+  }
+  return false;
+}
 
 /** Known vendor key prefixes whose remainder is often redacted with X/* in docs. */
 const REDACTED_PREFIXES: readonly RegExp[] = [
@@ -164,7 +174,10 @@ export function isPasswordHash(value: string): boolean {
  *    first or last 128 characters of the body, the first line and the middle of
  *    a token included, and the body does not base64-decode to mostly printable
  *    ASCII (85% of its first 144 bytes: an encoded sentence; random bytes are 37%
- *    and the highest of about 9,000 real keys (Ed25519, X25519, EC, RSA) was 67%);
+ *    and the highest of about 9,000 real keys (Ed25519, X25519, EC, RSA) was 67%).
+ *    The marker test is waived when the body decodes to a complete private-key
+ *    structure for the header's label (`isCompleteKeyStructure`, issue 293): a
+ *    random key body spells `fake` by chance about once in 33,000 Ed25519 keys;
  *  - a `=` or `==` counts only as the last line and adds no length, and a last
  *    line of only `+` or `/` characters is the end of the body, not syntax;
  *  - with an END footer the run is the span between the armor lines at any
@@ -277,6 +290,9 @@ function declinedByNewPath(content: string, headerEndOffset: number): boolean {
   // Gate: nothing but whitespace for the next 400 characters cannot start a body, and
   // is not read further (a header followed by a long run of spaces).
   if (ALL_SPACE.test(content.slice(headerEndOffset, headerEndOffset + PEM_GATE))) return true;
+  // The label is read only when a body holds a marker (see `isBodySpan`).
+  let kind: PemKind | null | undefined;
+  const kindOf = (): PemKind | null => (kind === undefined ? (kind = pemKindBefore(content, headerEndOffset)) : kind);
   // Judge the text between this header and the END marker that closes it (or
   // the next BEGIN, or the cap when neither exists). A fixed 400-character
   // window missed any key whose armor headers ran long.
@@ -346,7 +362,7 @@ function declinedByNewPath(content: string, headerEndOffset: number): boolean {
     const need = pieces.length > 1 ? 2 * PEM_BODY_MIN : PEM_BODY_MIN;
     return !pieces.some(pc => {
       const ls = trailingPadding(pc);
-      return ls.length >= 2 && ls.every(isB64) && isUniformBody(ls.map(l => l.tokens[0]), need);
+      return ls.length >= 2 && ls.every(isB64) && isUniformBody(ls.map(l => l.tokens[0]), need, kindOf);
     });
   }
 
@@ -372,7 +388,7 @@ function declinedByNewPath(content: string, headerEndOffset: number): boolean {
   // after a few lines; a real key with a stray ellipsis line has most of its
   // length on each side).
   const need = pieces.length > 1 ? 2 * PEM_BODY_MIN : PEM_BODY_MIN;
-  return !pieces.some(p => p.length >= 2 && isBodySpan(p, need));
+  return !pieces.some(p => p.length >= 2 && isBodySpan(p, need, kindOf));
 }
 
 /** A line of a PEM region, classified. */
@@ -455,8 +471,10 @@ function trailingPadding(block: PemLine[]): PemLine[] {
 /** The size of the smallest real key body: an Ed25519 PKCS8 key is 64 base64 characters. */
 const PEM_BODY_MIN = 64;
 
+const NO_KIND = (): PemKind | null => null;
+
 /** Lines of one fold width: the longest but the last is the width (at least 14), the last is no longer. */
-function isUniformBody(tokens: string[], min = PEM_BODY_MIN): boolean {
+function isUniformBody(tokens: string[], min = PEM_BODY_MIN, kindOf: () => PemKind | null = NO_KIND): boolean {
   if (tokens.length < 2) return false;
   // Peeling a trailing `+` (list syntax, in `cleanPemToken`) can shorten a base64
   // line by a character or two, so a line within two of the width is the same width.
@@ -465,11 +483,21 @@ function isUniformBody(tokens: string[], min = PEM_BODY_MIN): boolean {
   if (width < 14) return false;
   for (let i = 0; i < tokens.length - 1; i++) if (tokens[i].length < width - 2) return false;
   if (tokens[tokens.length - 1].length > width) return false;
-  return isBodySpan(tokens, min);
+  return isBodySpan(tokens, min, kindOf);
 }
 
-/** Single-token base64 lines that together are a key body: long enough, mixed, and the lines after the first look like key material. */
-function isBodySpan(tokens: string[], min = PEM_BODY_MIN): boolean {
+/**
+ * Single-token base64 lines that together are a key body: long enough, mixed, and
+ * the lines after the first look like key material.
+ *
+ * A placeholder marker (`fake`, `sample`, `example` ...) declines the body unless
+ * the body decodes to a complete private-key structure for its PEM label (see
+ * {@link isCompleteKeyStructure}): a random key body holds `fake` by chance about
+ * once in 33,000 Ed25519 keys (issue 293), and a key that is complete is reported
+ * whatever its base64 spells. The structure is read only when a marker is found,
+ * and it only ever waives the marker decline; every other test still applies.
+ */
+function isBodySpan(tokens: string[], min = PEM_BODY_MIN, kindOf: () => PemKind | null = NO_KIND): boolean {
   const joined = tokens.join('');
   if (joined.length < min) return false;
   if (!/[a-z]/.test(joined) || !/[A-Z]/.test(joined) || !/[0-9+/]/.test(joined)) return false;
@@ -477,16 +505,25 @@ function isBodySpan(tokens: string[], min = PEM_BODY_MIN): boolean {
   // A marker anywhere in the head or tail, the first line and the middle of a token
   // included (`...FAKEKEY...`), and a body that decodes to text, are documentation.
   const ends = joined.length > 2 * PEM_SAMPLE ? head + joined.slice(-PEM_SAMPLE) : joined;
-  if (isPlaceholderSecret(ends) || PEM_FAKE_MARKERS.test(ends) || decodesToText(joined)) return false;
+  if (isLowVariety(ends) || decodesToText(joined)) return false;
+  let complete: boolean | undefined;
+  const isComplete = (): boolean => {
+    if (complete === undefined) {
+      const kind = kindOf();
+      complete = kind !== null && isCompleteKeyStructure(kind, joined);
+    }
+    return complete;
+  };
+  if ((hasStandardMarker(ends.toLowerCase()) || PEM_FAKE_MARKERS.test(ends)) && !isComplete()) return false;
   if (isSequentialRunPlaceholder(head) || isStrideRunPlaceholder(head)) return false;
   // An unencrypted OpenSSH key opens with the base64 of `openssh-key-v1` and carries
   // its public key and zero padding inside, so its 6-grams repeat more than a DER
   // key's (0.72 to 0.75 measured): a lower bar, and the constant preamble alone is
   // not a key.
-  if (!joined.startsWith(OPENSSH_MAGIC)) return looksLikeKeyMaterial(tokens.slice(1), 0.85);
+  if (!joined.startsWith(OPENSSH_MAGIC)) return looksLikeKeyMaterial(tokens.slice(1), 0.85, isComplete);
   const constant = joined.startsWith(OPENSSH_PREAMBLE) ? OPENSSH_PREAMBLE.length : OPENSSH_MAGIC.length;
   if (joined.length - constant < PEM_BODY_MIN) return false;
-  return looksLikeKeyMaterial(tokens.slice(1), 0.6);
+  return looksLikeKeyMaterial(tokens.slice(1), 0.6, isComplete);
 }
 
 /** The base64 of `openssh-key-v1`, and of the 33 bytes every unencrypted OpenSSH key opens with (magic, cipher none, kdf none, empty options). */
@@ -549,7 +586,7 @@ function isMixedCase(l: string): boolean {
   return lower && upper && other;
 }
 
-/** Markers short enough to be tested only in a body that reached the second path (`fake` is also aggressive-tier in `isPlaceholderSecret`). */
+/** Markers short enough to be tested only in a body that reached the second path (`fake` is also aggressive-tier in `isPlaceholderSecret`). A complete key structure waives them (see `isBodySpan`). */
 const PEM_FAKE_MARKERS = /fake|sample/i;
 
 /**
@@ -616,13 +653,16 @@ function wordCoverage(s: string): number {
  *  - when it has 16 or more lines of 16 or more characters, more than half of
  *    the first 24 of them are mixed (lower, upper and a digit, `+` or `/`).
  * None of this is a proof: a key can fail it by chance, which only matters for a
- * key 1.13.4 also missed, since 1.13.4's rule is applied first.
+ * key 1.13.4 also missed, since 1.13.4's rule is applied first. The marker test
+ * is waived when `isComplete` says the whole body is a complete key structure.
  */
-function looksLikeKeyMaterial(rest: string[], varietyBar: number): boolean {
+function looksLikeKeyMaterial(rest: string[], varietyBar: number, isComplete: () => boolean): boolean {
   const joined = rest.join('');
   if (joined.length === 0) return false;
-  // Markers are looked for in the head and the tail of a long body.
-  if (isPlaceholderSecret(joined.length > 2 * PEM_SAMPLE ? joined.slice(0, PEM_SAMPLE) + joined.slice(-PEM_SAMPLE) : joined)) return false;
+  // Markers are looked for in the head and the tail of a long body (and waived, as in
+  // `isBodySpan`, when the whole body is a complete key structure).
+  const ends = joined.length > 2 * PEM_SAMPLE ? joined.slice(0, PEM_SAMPLE) + joined.slice(-PEM_SAMPLE) : joined;
+  if (isLowVariety(ends) || (hasStandardMarker(ends.toLowerCase()) && !isComplete())) return false;
   // The shape tests look at the first PEM_SAMPLE characters: filler and prose show
   // within them, and a body of a thousand characters is not hashed in full.
   const sample = joined.length > PEM_SAMPLE ? joined.slice(0, PEM_SAMPLE) : joined;
@@ -999,9 +1039,7 @@ export function isPlaceholderSecret(
   if (!value) return false;
   const v = value.toLowerCase();
 
-  for (const marker of STANDARD_MARKERS) {
-    if (v.includes(marker)) return true;
-  }
+  if (hasStandardMarker(v)) return true;
 
   if (isLowVariety(value)) return true;
 
