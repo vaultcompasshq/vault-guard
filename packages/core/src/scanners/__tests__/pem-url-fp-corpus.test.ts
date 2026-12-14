@@ -416,52 +416,55 @@ describe('the second path stays cheap where 1.13.4 declined at once', () => {
   // The clock of the per-file scan budget: this thread's CPU time where the
   // runtime has a stable per-thread clock, so work on other threads (concurrent
   // garbage collection, the test runner) is not counted against either side;
-  // process CPU time otherwise.
+  // process CPU time otherwise. On Windows either clock advances in ticks of
+  // about 15.6 ms, so a reading can be off by up to one tick in either
+  // direction, and every timed span below is made long against the tick.
   const clock = defaultScanClock();
-  // One round calls the two functions alternately, one call each in turn, until
-  // each side has counted at least 50 ms. A noisy neighbour then slows both sides
-  // alike, where a block of one side followed by a block of the other let it land
-  // on one side only. On Windows the clock advances in ticks of about 15.6 ms, so
-  // one call can read as 0 or as a whole tick; summed over many calls the ticks
-  // average out, and neither side can read as 0 overall. Each side keeps its best
-  // round (noise only ever adds time), over 7 rounds.
+  // Calibration: call the 1.13.4 function until the calls read at least 400 ms,
+  // and keep that call count N. Each round then times one unbroken batch of N
+  // calls of each side, the 1.13.4 function first, so both sides do the same
+  // work and a slow stretch of a shared runner is more likely to touch both. A
+  // batch of the 1.13.4 function is about 400 ms (at least 400 ms less two
+  // ticks), so on a 15.6 ms tick each reading is within about 4% of the time
+  // spent and the ratio within about 9%: the measured ratios (about 1.2 to 1.3,
+  // 1.05 to 1.2 and 0.9 to 1.12) stay under about 1.41, 1.31 and 1.22 against
+  // bounds of 1.5, 2 and 1.5. Each side keeps its shortest batch of 3 rounds,
+  // since a neighbour only adds time to a batch, though the tick can also take
+  // some away.
   function ratio(text: string): number {
     const offsets: number[] = [];
     for (let at = text.indexOf(HDR); at >= 0; at = text.indexOf(HDR, at + HDR.length)) offsets.push(at + HDR.length);
     const runOld = (): void => offsets.forEach(o => declinedBy1134(text, o));
     const runNow = (): void => offsets.forEach(o => isPemHeaderWithoutBody(text, o));
-    const timed = (fn: () => void): number => {
+    const batch = (fn: () => void, n: number): number => {
       const t0 = clock.cpuMs();
-      fn();
+      for (let i = 0; i < n; i++) fn();
       return clock.cpuMs() - t0;
     };
-    // One untimed call each, so neither side pays for compilation.
-    runOld();
+    // The calibration also compiles the 1.13.4 function; one untimed call compiles the other.
+    const t0 = clock.cpuMs();
+    let n = 0;
+    do {
+      runOld();
+      n++;
+    } while (clock.cpuMs() - t0 < 400);
     runNow();
     let old = Infinity;
     let now = Infinity;
-    for (let r = 0; r < 7; r++) {
-      let oldMs = 0;
-      let nowMs = 0;
-      let calls = 0;
-      do {
-        oldMs += timed(runOld);
-        nowMs += timed(runNow);
-        calls++;
-      } while (oldMs < 50 || nowMs < 50);
-      old = Math.min(old, oldMs / calls);
-      now = Math.min(now, nowMs / calls);
+    for (let r = 0; r < 3; r++) {
+      old = Math.min(old, batch(runOld, n));
+      now = Math.min(now, batch(runNow, n));
     }
     return now / old;
   }
   const mk = (unit: string, size: number): string => unit.repeat(Math.ceil(size / unit.length));
   it('header labels followed by code: within 1.5x of the 1.13.4 function alone', () => {
     expect(ratio(mk(`x = '${HDR}';\n${code.repeat(6)}`, 2e6))).toBeLessThan(1.5);
-  });
+  }, 60_000);
   it('a long run of spaces after a header: within 2x', () => {
     expect(ratio(mk(`${HDR}\n${' '.repeat(8000)}x\n`, 2e6))).toBeLessThan(2);
-  });
+  }, 60_000);
   it('a long run of ". . ." after a header: within 1.5x', () => {
     expect(ratio(mk(`${HDR}\n${'. '.repeat(3000)}\n`, 2e6))).toBeLessThan(1.5);
-  });
+  }, 60_000);
 });
