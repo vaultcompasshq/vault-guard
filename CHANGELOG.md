@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-15
+
+A patch release, and a security release. A private key folded narrower than
+40 columns whose base64 body happened to spell a placeholder marker was
+declined as documentation and not reported (issue 293). A body that decodes to
+a complete private-key structure for its PEM label is no longer declined for a
+marker. That was measured on Ed25519 and RSA 2048 keys at the narrow widths,
+with the other labels pinned by tests; it is not a proof that no key is missed.
+Two misses remain and are not addressed here: an EC key with explicit curve
+parameters folded under 40 columns (issue 299), and a body folded under 14
+columns with no END footer. No exit status, JSON key or config key changes.
+The rest is tests (the false-positive corpus uses fixed keys, and the
+cost-ratio cases are timed in long batches on the thread's CPU clock), CI pins
+and documentation.
+
 ### Fixed
 
 - Security (issue 293): a private key folded narrower than 40 columns, or unevenly, was declined as documentation when its base64 body happened to spell a placeholder marker (`fake`, `sample`, or a standard one such as `example`) in its first or last 128 characters. 1.13.6 stated this residual. Measured with 1.15.1's rule at the six narrow shapes (widths 8, 12, 16 and 32 with a footer, 16 without one, an uneven fold), 11 of 200,000 random Ed25519 PKCS8 keys were missed (about 1 in 18,000), 11 of 50,000 RSA 2048 PKCS8 keys whose integers were replaced at random in a real key's structure (about 1 in 4,500), and 2 of 5,000 freshly generated RSA 2048 keys. A body that base64-decodes to a complete, consistent private-key structure for its PEM label is no longer declined for a marker: the same runs missed none of these keys, and the tests pin Ed25519, Ed448, EC P-256 and P-521 (PKCS8 and SEC1), RSA 2048 (PKCS8 and PKCS1), DSA, encrypted PKCS8 and OpenSSH keys with a marker in them. That is what was measured, not a proof that no key is missed. Complete means: the whole body is base64 and decodes (up to two `=` at the very end only, which may be short or missing, since a lone `=` folded onto its own line is padding and is not part of the joined body); for a DER label the outer element is a SEQUENCE of definite length that ends on the last byte, and its elements are, with no others: for `PRIVATE KEY` (PKCS8) INTEGER 0 or 1, an algorithm SEQUENCE holding an OBJECT IDENTIFIER, an OCTET STRING holding exactly one element, then only `[0]` and `[1]` in that order; for `RSA PRIVATE KEY` version 0 and nine INTEGERs, or version 1, nine INTEGERs and a SEQUENCE; for `EC PRIVATE KEY` INTEGER 1, a non-empty OCTET STRING, then only `[0]` and `[1]`; for `DSA PRIVATE KEY` six INTEGERs, the first 0; for `ENCRYPTED PRIVATE KEY` an algorithm SEQUENCE and a non-empty OCTET STRING. For `OPENSSH PRIVATE KEY` the blob is `openssh-key-v1`, three length-prefixed strings, a key count of 1 to 16, that many public keys and a private section of a non-empty multiple of 8 bytes that ends the blob (or is followed by exactly the 16-byte tag of an `@openssh.com` AEAD cipher); with cipher `none` the KDF is `none` and the two check numbers match. The structure is read only when a marker is found, and it only lifts the marker decline: every other test of the second path still applies, and a key 1.13.4's rule reports is reported as before. Two misses found in review are not addressed by this change: an EC key with explicit curve parameters (no marker needed) is missed at every width under 40, and a body folded under 14 columns without an END footer is missed by design, as 1.13.6 stated.
