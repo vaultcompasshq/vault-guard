@@ -20,7 +20,7 @@
  * by chance.
  */
 
-import { isCompleteKeyStructure, pemKindBefore, type PemKind } from './pem-structure';
+import { isCompleteKeyStructure, isExplicitEcKey, pemKindBefore, type PemKind } from './pem-structure';
 
 /** Unambiguous placeholder markers -- applied to all patterns. */
 const STANDARD_MARKERS: readonly string[] = [
@@ -423,6 +423,9 @@ function trimStartSet(s: string, set: ReadonlySet<string>): string {
 
 const PEM_PURE_BASE64 = /^[A-Za-z0-9+/]{10,}={0,2}$/;
 
+/** A line of only `/` and `+` that opens with `//`: base64 of `ff` bytes, not a comment leader with nothing after it (issue 299). */
+const SLASH_RUN = /^\/\/[+/]{6,}$/;
+
 function classifyPemLine(line: string): PemLine {
   // The common case, a line of nothing but base64: no peeling to do.
   if (line.length >= 10 && PEM_PURE_BASE64.test(line)) return { tokens: [line], kind: 'b64' };
@@ -430,6 +433,10 @@ function classifyPemLine(line: string): PemLine {
   // Every test below ignores surrounding whitespace; trimming once (natively) keeps a long
   // run of spaces from being walked a character at a time by each of them.
   line = line.trim();
+  // Peeling `//` as a comment leader would leave nothing of a line of 8 or 9 `/`
+  // (an explicit EC key's `ffffffff` folded at 8 or 9 columns), and the body would
+  // lose those characters.
+  if (line.length >= 8 && SLASH_RUN.test(line)) return { tokens: [line], kind: 'b64' };
   if (isEllipsisLine(line)) return { tokens: [], kind: 'ellipsis' };
   const tokens: string[] = [];
   for (const raw of line.split(/\s+/)) {
@@ -472,6 +479,7 @@ function trailingPadding(block: PemLine[]): PemLine[] {
 const PEM_BODY_MIN = 64;
 
 const NO_KIND = (): PemKind | null => null;
+const NOT_EXPLICIT_EC = (): boolean => false;
 
 /** Lines of one fold width: the longest but the last is the width (at least 14), the last is no longer. */
 function isUniformBody(tokens: string[], min = PEM_BODY_MIN, kindOf: () => PemKind | null = NO_KIND): boolean {
@@ -514,16 +522,25 @@ function isBodySpan(tokens: string[], min = PEM_BODY_MIN, kindOf: () => PemKind 
     }
     return complete;
   };
+  // Read only when a body fails the 6-gram or the mixed-line test (see `looksLikeKeyMaterial`).
+  let explicitEc: boolean | undefined;
+  const isExplicitEc = (): boolean => {
+    if (explicitEc === undefined) {
+      const kind = kindOf();
+      explicitEc = kind !== null && isExplicitEcKey(kind, joined);
+    }
+    return explicitEc;
+  };
   if ((hasStandardMarker(ends.toLowerCase()) || PEM_FAKE_MARKERS.test(ends)) && !isComplete()) return false;
   if (isSequentialRunPlaceholder(head) || isStrideRunPlaceholder(head)) return false;
   // An unencrypted OpenSSH key opens with the base64 of `openssh-key-v1` and carries
   // its public key and zero padding inside, so its 6-grams repeat more than a DER
   // key's (0.72 to 0.75 measured): a lower bar, and the constant preamble alone is
   // not a key.
-  if (!joined.startsWith(OPENSSH_MAGIC)) return looksLikeKeyMaterial(tokens.slice(1), 0.85, isComplete);
+  if (!joined.startsWith(OPENSSH_MAGIC)) return looksLikeKeyMaterial(tokens.slice(1), 0.85, isComplete, isExplicitEc);
   const constant = joined.startsWith(OPENSSH_PREAMBLE) ? OPENSSH_PREAMBLE.length : OPENSSH_MAGIC.length;
   if (joined.length - constant < PEM_BODY_MIN) return false;
-  return looksLikeKeyMaterial(tokens.slice(1), 0.6, isComplete);
+  return looksLikeKeyMaterial(tokens.slice(1), 0.6, isComplete, NOT_EXPLICIT_EC);
 }
 
 /** The base64 of `openssh-key-v1`, and of the 33 bytes every unencrypted OpenSSH key opens with (magic, cipher none, kdf none, empty options). */
@@ -654,9 +671,12 @@ function wordCoverage(s: string): number {
  *    the first 24 of them are mixed (lower, upper and a digit, `+` or `/`).
  * None of this is a proof: a key can fail it by chance, which only matters for a
  * key 1.13.4 also missed, since 1.13.4's rule is applied first. The marker test
- * is waived when `isComplete` says the whole body is a complete key structure.
+ * is waived when `isComplete` says the whole body is a complete key structure,
+ * and the 6-gram bar and the mixed-line test when `isExplicitEc` says it is a
+ * complete EC key with explicit curve parameters (issue 299: the curve's
+ * constants repeat, and fill whole lines with `/` or `A`).
  */
-function looksLikeKeyMaterial(rest: string[], varietyBar: number, isComplete: () => boolean): boolean {
+function looksLikeKeyMaterial(rest: string[], varietyBar: number, isComplete: () => boolean, isExplicitEc: () => boolean): boolean {
   const joined = rest.join('');
   if (joined.length === 0) return false;
   // Markers are looked for in the head and the tail of a long body (and waived, as in
@@ -667,7 +687,9 @@ function looksLikeKeyMaterial(rest: string[], varietyBar: number, isComplete: ()
   // within them, and a body of a thousand characters is not hashed in full.
   const sample = joined.length > PEM_SAMPLE ? joined.slice(0, PEM_SAMPLE) : joined;
   if (isSequentialRunPlaceholder(sample) || isStrideRunPlaceholder(sample)) return false;
-  if (sixGramVariety(sample) < varietyBar) return false;
+  // An EC key with explicit curve parameters carries the curve's constants
+  // (`ffffffff00000001...`), which repeat (issue 299): the bar is waived for one.
+  if (sixGramVariety(sample) < varietyBar && !isExplicitEc()) return false;
   // Under 48 characters (an Ed25519 or X25519 body folded at 17 or more columns) a
   // handful of letters decides the word share, so only a strict bar applies.
   if (wordCoverage(sample) >= (joined.length >= WORD_TEST_MIN ? 0.7 : 0.85)) return false;
@@ -679,7 +701,8 @@ function looksLikeKeyMaterial(rest: string[], varietyBar: number, isComplete: ()
     judged++;
     if (isMixedCase(l)) mixed++;
   }
-  if (judged >= 16 && mixed * 2 <= judged) return false;
+  // Waived for the same EC keys: their constants fill whole lines that are not mixed.
+  if (judged >= 16 && mixed * 2 <= judged && !isExplicitEc()) return false;
   return true;
 }
 
