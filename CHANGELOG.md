@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.2, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.2 commit. The conductor, dep-guard and intent-guard pins are unchanged.
 
+### Security
+
+- Development-only dependency update: semver moves to 7.8.6 in the lockfile (GHSA-rfgr-cjwv-66j6, moderate); 7.8.5, which only @changesets/cli still resolved, is gone. It is not a runtime dependency of the published packages.
+
 ## [1.15.2] - 2026-12-15
 
 A patch release, and a security release. A private key folded narrower than
