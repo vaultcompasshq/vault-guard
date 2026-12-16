@@ -1,0 +1,126 @@
+import { createPrivateKey } from 'crypto';
+import { SecretScanner } from '../secret-scanner';
+import { ecExplicitBody, ecP256Body, testBytes, type ExplicitCurve } from './pem-test-bodies';
+
+/**
+ * Issue 299. An EC private key written with explicit curve parameters (`openssl
+ * ecparam -genkey -param_enc explicit`) carries the curve's public constants in
+ * its body. Their long runs of `ff` and `00` bytes (the P-256 prime is
+ * `ffffffff00000001...`) put repeated 6-grams in the base64, so on the second
+ * PEM path (folded under 40 columns) the body failed the 6-gram variety test of
+ * `looksLikeKeyMaterial` and was never reported, with no marker in it at all.
+ * The same key at 64 columns was reported by the 1.13.4 rule.
+ */
+
+const scanner = new SecretScanner({});
+const reported = (text: string): boolean => scanner.scanContent(text, { filePath: '/r/x.txt' }).some(m => m.type === 'ssh-private-key');
+
+const fold = (s: string, n: number): string[] => s.match(new RegExp(`.{1,${n}}`, 'g')) ?? [];
+const armor = (label: string, lines: string[], footer = true): string => {
+  const hdr = `-----BEGIN ${label}PRIVATE KEY-----`;
+  return [hdr, ...lines, ...(footer ? [`-----END ${label}PRIVATE KEY-----`] : [])].join('\n') + '\n';
+};
+function unevenFold(b64: string): string[] {
+  const lines: string[] = [];
+  let seed = 7;
+  for (let i = 0; i < b64.length; ) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const n = 20 + ((seed >> 8) % 20);
+    lines.push(b64.slice(i, i + n));
+    i += n;
+  }
+  return lines;
+}
+
+const CURVES: Array<[ExplicitCurve, string]> = [
+  ['prime256v1', 'P-256'],
+  ['secp256k1', 'secp256k1'],
+  ['secp384r1', 'P-384'],
+  ['secp521r1', 'P-521'],
+];
+const TYPES: Array<['sec1' | 'pkcs8', string]> = [
+  ['sec1', 'EC '],
+  ['pkcs8', ''],
+];
+const KEYS = CURVES.flatMap(([curve, crv]) => TYPES.map(([type, label]): [string, ExplicitCurve, string, 'sec1' | 'pkcs8', string] => [`${curve} ${type}`, curve, crv, type, label]));
+
+describe('issue 299: the fixed explicit-parameter keys are real keys', () => {
+  it.each(KEYS)('%s parses as an EC key on its curve and carries explicit parameters', (_name, curve, crv, type) => {
+    const der = Buffer.from(ecExplicitBody(1, curve, type), 'base64');
+    const key = createPrivateKey({ key: der, format: 'der', type });
+    expect(key.asymmetricKeyType).toBe('ec');
+    expect(key.export({ format: 'jwk' }).crv).toBe(crv);
+    // The prime-field OID (1.2.840.10045.1.1) sits only in explicit parameters, never in a named-curve key.
+    expect(der.includes(Buffer.from('06072a8648ce3d0101', 'hex'))).toBe(true);
+  });
+});
+
+describe('issue 299: an EC key with explicit curve parameters is reported at every narrow width', () => {
+  it.each(KEYS)('%s, widths 8 to 39 with a footer, 14 to 39 without, and an uneven fold', (_name, curve, _crv, type, label) => {
+    const b64 = ecExplicitBody(1, curve, type);
+    const missed: string[] = [];
+    for (let w = 8; w <= 39; w++) {
+      if (!reported(armor(label, fold(b64, w)))) missed.push(`${w}`);
+      // Under 14 columns without a footer is declined by design (see placeholder.ts).
+      if (w >= 14 && !reported(armor(label, fold(b64, w), false))) missed.push(`${w} without a footer`);
+    }
+    if (!reported(armor(label, unevenFold(b64)))) missed.push('uneven');
+    expect(missed).toEqual([]);
+  });
+
+  // The curve's constants also fill whole lines with `/` and `A`, which are not
+  // mixed case: on these seeds (found by a search over seeds 1 to 150 of every
+  // curve and type above) half or fewer of the first 24 lines were mixed, which
+  // the mixed-line test of the second path declines.
+  it.each([
+    ['secp521r1 sec1 seed 4', 'secp521r1', 4, [16, 17]],
+    ['secp521r1 sec1 seed 18', 'secp521r1', 18, [17, 18]],
+    ['secp256k1 sec1 seed 133', 'secp256k1', 133, [16]],
+  ] as Array<[string, ExplicitCurve, number, number[]]>)('%s, at the widths where few lines are mixed', (_name, curve, seed, widths) => {
+    for (const w of widths) expect(reported(armor('EC ', fold(ecExplicitBody(seed, curve, 'sec1'), w)))).toBe(true);
+  });
+
+  it.each(KEYS)('%s at 64 columns is reported, as before', (_name, curve, _crv, type, label) => {
+    expect(reported(armor(label, fold(ecExplicitBody(1, curve, type), 64)))).toBe(true);
+  });
+});
+
+describe('issue 299: what still keeps the 6-gram variety decline', () => {
+  const der = (tag: number, content: Buffer): Buffer => {
+    const n = content.length;
+    const len = n < 0x80 ? Buffer.from([n]) : n < 0x100 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 0xff]);
+    return Buffer.concat([Buffer.from([tag]), len, content]);
+  };
+  /** The explicit P-256 key with its private scalar replaced by `scalar` (the same length, so the structure still adds up). */
+  const withScalar = (scalar: Buffer): string => {
+    const b = Buffer.from(ecExplicitBody(1, 'prime256v1', 'sec1'), 'base64');
+    // SEQUENCE (4 bytes of header), INTEGER 1 (3 bytes), OCTET STRING header (2 bytes), then the 32-byte scalar.
+    scalar.copy(b, 9);
+    return b.toString('base64');
+  };
+
+  it.each([
+    ['an explicit key cut short by four characters', 'EC ', ecExplicitBody(1, 'prime256v1', 'sec1').slice(0, -4)],
+    ['an explicit key with four characters added', 'EC ', `${ecExplicitBody(1, 'prime256v1', 'sec1')}AAAA`],
+    ['an explicit key under a label that does not match it', 'RSA ', ecExplicitBody(1, 'prime256v1', 'sec1')],
+    ['an explicit key whose private scalar is all zero bytes', 'EC ', withScalar(Buffer.alloc(32))],
+    ['an explicit key whose private scalar repeats two bytes', 'EC ', withScalar(Buffer.from('ab'.repeat(16) + 'cd'.repeat(16), 'hex'))],
+  ])('%s is still declined at width 16', (_name, label, b64) => {
+    expect(reported(armor(label, fold(b64, 16)))).toBe(false);
+  });
+
+  it('a complete named-curve key whose scalar and public key are filler is still declined', () => {
+    // SEC1, named curve P-256, scalar and public point all 0x41: complete, but not explicit.
+    const named = Buffer.from(ecP256Body(1), 'base64');
+    expect(named.includes(Buffer.from('06072a8648ce3d0101', 'hex'))).toBe(false);
+    const filler = der(
+      0x30,
+      Buffer.concat([Buffer.from('020101', 'hex'), der(0x04, Buffer.alloc(32, 0x41)), der(0xa0, Buffer.from('06082a8648ce3d030107', 'hex')), der(0xa1, der(0x03, Buffer.alloc(66, 0x41)))]),
+    ).toString('base64');
+    expect(reported(armor('EC ', fold(filler, 16)))).toBe(false);
+  });
+
+  it('a random scalar in the test above would be reported (the filler is what declines it)', () => {
+    expect(reported(armor('EC ', fold(withScalar(testBytes(32, 'issue-299-scalar')), 16)))).toBe(true);
+  });
+});

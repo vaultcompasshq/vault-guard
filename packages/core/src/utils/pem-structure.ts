@@ -39,6 +39,10 @@
  *    open the section must be equal.
  * Any other label (`PGP ... BLOCK`, `ANY`, a label this code does not know), and
  * an offset the label cannot be read before, waive nothing.
+ *
+ * `isExplicitEcKey` (issue 299) is the same reader with one more rule, for EC
+ * keys written with explicit curve parameters; it waives only the second path's
+ * 6-gram variety and mixed-line tests (see its comment).
  */
 
 export type PemKind = 'pkcs8' | 'pkcs1' | 'sec1' | 'dsa' | 'pkcs8-encrypted' | 'openssh';
@@ -254,4 +258,84 @@ export function isCompleteKeyStructure(kind: PemKind, b64: string): boolean {
   const b = decodeBase64(b64);
   if (b === null || b.length < 8) return false;
   return kind === 'openssh' ? isOpenSshKey(b) : isDerKey(kind, b);
+}
+
+/** The DER contents of the OBJECT IDENTIFIER 1.2.840.10045.2.1, id-ecPublicKey. */
+const ID_EC_PUBLIC_KEY = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+
+/**
+ * An X9.62 `ECParameters` SEQUENCE (explicit curve parameters, RFC 3279): INTEGER
+ * version 1 to 3, a fieldID SEQUENCE that opens with an OBJECT IDENTIFIER, a curve
+ * SEQUENCE, the base point as an OCTET STRING, the order as an INTEGER, and an
+ * optional INTEGER cofactor.
+ */
+function isExplicitEcParameters(b: Uint8Array, t: Tlv): boolean {
+  if (t.tag !== SEQUENCE) return false;
+  const kids = childrenOf(b, t, 6);
+  if (kids === null || kids.length < 5) return false;
+  const field = kids[1].tag === SEQUENCE ? readTlv(b, kids[1].start, kids[1].end) : null;
+  return (
+    isSmallInt(b, kids[0], 1, 2, 3) &&
+    field !== null &&
+    field.tag === OID &&
+    kids[2].tag === SEQUENCE &&
+    kids[3].tag === OCTET_STRING &&
+    kids[3].end > kids[3].start &&
+    isInteger(kids[4]) &&
+    (kids.length === 5 || isInteger(kids[5]))
+  );
+}
+
+/** Whether a private scalar is not filler: at least half its bytes are distinct (a random 32-byte scalar has about 30). */
+function isVariedScalar(b: Uint8Array, t: Tlv): boolean {
+  const n = t.end - t.start;
+  if (n < 16) return false;
+  const seen = new Set<number>();
+  for (let i = t.start; i < t.end; i++) seen.add(b[i]);
+  return seen.size * 2 >= n;
+}
+
+/**
+ * True when `b64` is a complete EC private key (see {@link isCompleteKeyStructure})
+ * written with explicit curve parameters (issue 299): SEC1 under `EC` whose `[0]`
+ * holds `ECParameters`, or PKCS8 under no label whose algorithm is id-ecPublicKey
+ * with `ECParameters` as its parameter and whose inner key is SEC1. Its private
+ * scalar must not be filler (at least half its bytes distinct). Such a key
+ * carries the curve's public constants (`ffffffff00000001...`), whose base64
+ * repeats and fills whole lines; this is used only to waive the second path's
+ * 6-gram variety and mixed-line tests for it, never to add a decline. Never throws.
+ */
+export function isExplicitEcKey(kind: PemKind, b64: string): boolean {
+  if (kind !== 'sec1' && kind !== 'pkcs8') return false;
+  const b = decodeBase64(b64);
+  if (b === null || b.length < 8 || !isDerKey(kind, b)) return false;
+  // isDerKey has read these elements already, so each read below succeeds.
+  const outer = readTlv(b, 0, b.length) as Tlv;
+  const kids = childrenOf(b, outer, 10) as Tlv[];
+  if (kind === 'sec1') {
+    const params = kids.find(k => k.tag === 0xa0);
+    if (params === undefined) return false;
+    const inside = readTlv(b, params.start, params.end);
+    return inside !== null && inside.end === params.end && isExplicitEcParameters(b, inside) && isVariedScalar(b, kids[1]);
+  }
+  const alg = childrenOf(b, kids[1], 2) as Tlv[];
+  if (alg.length !== 2 || !bytesEqual(b, alg[0], ID_EC_PUBLIC_KEY) || !isExplicitEcParameters(b, alg[1])) return false;
+  const inner = readTlv(b, kids[2].start, kids[2].end) as Tlv;
+  if (inner.tag !== SEQUENCE) return false;
+  const sec1 = childrenOf(b, inner, 4);
+  return (
+    sec1 !== null &&
+    sec1.length >= 2 &&
+    isSmallInt(b, sec1[0], 1) &&
+    sec1[1].tag === OCTET_STRING &&
+    onlyInOrder(sec1.slice(2), [[0xa0], [0xa1]]) &&
+    isVariedScalar(b, sec1[1])
+  );
+}
+
+/** Whether the content of `t` is exactly `bytes`. */
+function bytesEqual(b: Uint8Array, t: Tlv, bytes: readonly number[]): boolean {
+  if (t.end - t.start !== bytes.length) return false;
+  for (let i = 0; i < bytes.length; i++) if (b[t.start + i] !== bytes[i]) return false;
+  return true;
 }
