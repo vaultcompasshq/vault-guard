@@ -46,7 +46,7 @@
     "@vaultcompass/conductor": "1.2.0",
     "@vaultcompass/dep-guard": "0.22.1",
     "@vaultcompass/intent-guard": "1.11.0",
-    "@vaultcompass/vault-guard": "1.15.2",
+    "@vaultcompass/vault-guard": "1.15.3",
     "eslint": "^10.16.0",
     "jest": "^30.5.2",
     "typescript": "^5.0.0"

@@ -438,7 +438,7 @@ jobs:
           # Required on pull requests: pull-request mode reads the config and
           # the baseline from the base branch, which a shallow clone does not have.
           fetch-depth: 0
-      - uses: vaultcompasshq/vault-guard@2e441dedeca09393df03fcd391270b221d8b1e74 # v1.15.2
+      - uses: vaultcompasshq/vault-guard@8da4ed4c834a52f2e02b40212e943c5cd0f17ff4 # v1.15.3
         id: vault-guard
         with:
           path: .
