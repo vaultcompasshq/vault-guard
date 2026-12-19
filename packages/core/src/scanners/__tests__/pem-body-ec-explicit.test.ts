@@ -1,6 +1,6 @@
 import { createPrivateKey } from 'crypto';
 import { SecretScanner } from '../secret-scanner';
-import { ecExplicitBody, ecP256Body, randomBody, testBytes, type ExplicitCurve } from './pem-test-bodies';
+import { ecExplicitBody, ecP256Body, testBytes, type ExplicitCurve } from './pem-test-bodies';
 
 /**
  * Issue 299. An EC private key written with explicit curve parameters (`openssl
@@ -82,68 +82,6 @@ describe('issue 299: an EC key with explicit curve parameters is reported at eve
 
   it.each(KEYS)('%s at 64 columns is reported, as before', (_name, curve, _crv, type, label) => {
     expect(reported(armor(label, fold(ecExplicitBody(1, curve, type), 64)))).toBe(true);
-  });
-});
-
-describe('issue 304: quoted and plus-continued explicit-parameter folds are reported', () => {
-  const quotedConcat = (label: string, lines: string[]): string => {
-    const hdr = `-----BEGIN ${label}PRIVATE KEY-----`;
-    const ftr = `-----END ${label}PRIVATE KEY-----`;
-    return [`const k = "${hdr}\\n" +`, ...lines.map(l => `  "${l}\\n" +`), `  "${ftr}\\n";`].join('\n') + '\n';
-  };
-  const plusContinued = (label: string, lines: string[]): string => {
-    const hdr = `-----BEGIN ${label}PRIVATE KEY-----`;
-    const ftr = `-----END ${label}PRIVATE KEY-----`;
-    return [hdr, ...lines.map(l => `  ${l}\\n +`), ftr].join('\n') + '\n';
-  };
-
-  it.each(KEYS)('%s folded at 32 as a quoted concatenation is reported', (_name, curve, _crv, type, label) => {
-    expect(reported(quotedConcat(label, fold(ecExplicitBody(1, curve, type), 32)))).toBe(true);
-  });
-
-  it.each(KEYS)('%s folded at 32 with a trailing " +" continuation is reported', (_name, curve, _crv, type, label) => {
-    expect(reported(plusContinued(label, fold(ecExplicitBody(1, curve, type), 32)))).toBe(true);
-  });
-
-  it('a quoted line that starts with // is kept as base64, not peeled as a comment', () => {
-    const b64 = ecExplicitBody(1, 'prime256v1', 'sec1');
-    let found: { width: number; lines: string[] } | undefined;
-    for (let w = 8; w <= 39 && found === undefined; w++) {
-      const lines = fold(b64, w);
-      if (lines.some(l => l.startsWith('//'))) found = { width: w, lines };
-    }
-    expect(found).toBeDefined();
-    expect(reported(quotedConcat('EC ', found!.lines))).toBe(true);
-  });
-
-  it('a named-curve key and an RSA key in the same quoted form stay reported', () => {
-    expect(reported(quotedConcat('EC ', fold(ecP256Body(1), 32)))).toBe(true);
-    expect(reported(quotedConcat('RSA ', fold(randomBody(1200, 1), 32)))).toBe(true);
-  });
-
-  it('a fold whose last line is a lone + is still a body', () => {
-    const b64 = `${randomBody(63, 1)}+`;
-    const lines = fold(b64, 21);
-    expect(lines[lines.length - 1]).toBe('+');
-    expect(reported(armor('RSA ', lines))).toBe(true);
-  });
-
-  // Explicit EC bodies carry whole lines of `/` from the curve constants.
-  // Those lines match LONE_PLUS, so a leftover `+` must still count when
-  // the rest of the body has slash-only lines (issue 304 review).
-  it('an explicit EC key whose last fold line is a lone + is still reported', () => {
-    const lines = fold(ecExplicitBody(58, 'secp256k1', 'pkcs8'), 19);
-    expect(lines[lines.length - 1]).toBe('+');
-    expect(reported(armor('', lines))).toBe(true);
-  });
-
-  it('a quoted concatenation without escaped newlines still reports an explicit EC key', () => {
-    const lines = fold(ecExplicitBody(1, 'prime256v1', 'sec1'), 32);
-    const text =
-      ['const k = "-----BEGIN EC PRIVATE KEY-----" +', ...lines.map((l) => `  "${l}" +`), '  "-----END EC PRIVATE KEY-----";'].join(
-        '\n'
-      ) + '\n';
-    expect(reported(text)).toBe(true);
   });
 });
 

@@ -312,7 +312,7 @@ accepted whatever its rules turn out to be.
 Four properties, each load-bearing:
 
 - `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold different
-  numbers (`VG_MIN` is 1.7.0 and `VG_TAG_SCANNER` is 1.15.2 in `action.yml`; they
+  numbers (`VG_MIN` is 1.7.0 and `VG_TAG_SCANNER` is 1.15.3 in `action.yml`; they
   were equal when this entry was written, and the claim that they stay equal is
   false) and mean different things: the floor is the oldest scanner that
   understands this tag's flags, this is the tested scanner the tag ships. One
@@ -365,8 +365,8 @@ else.
   safety: a push to an UNPROTECTED feature branch runs that branch's own
   workflow file, written by the same author, with `GITHUB_BASE_REF` empty, so it
   is as author-controlled as a pull request and the rule does not cover it.
-- It costs consumers something now. The tag scanner is 1.15.2 and older
-  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0 or 1.15.1 is refused on
+- It costs consumers something now. The tag scanner is 1.15.3 and older
+  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1 or 1.15.2 is refused on
   every pull request (and, per the fork bullet above, on forks too). The entry
   once said it cost nothing; that stopped being true when 1.8.0 shipped.
 
@@ -376,9 +376,10 @@ with the tag-scanner constant advanced one minor version and assert the
 replacement matched, so deleting the constant turns them red; that advanced
 copy is a synthetic future, not the file as shipped. The unmodified file is
 covered by the case `refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0,
-1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0 or 1.15.1 pin on
-a pull request against the file as shipped`, which pins today's real gap between
-the two floors, the same-minor-lower-patch arm included (1.15.1 against 1.15.2).
+1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1 or 1.15.2
+pin on a pull request against the file as shipped`, which pins today's real gap
+between the two floors, the same-minor-lower-patch arm included (1.15.2 against
+1.15.3).
 The case `refuses a pull request pinned to a lower patch at the same
 major.minor`, written when the shipped patch was 0 and that arm had no
 published version to refuse, drives it on a copy with the patch constant raised
