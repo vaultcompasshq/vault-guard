@@ -1,6 +1,6 @@
 {
   "name": "@vaultcompass/vault-guard",
-  "version": "1.15.2",
+  "version": "1.15.3",
   "description": "Block secrets at commit and in CI. Pre-commit hooks, SARIF output, and fast staged-file scans for AI-native workflows.",
   "license": "MIT",
   "main": "dist/index.js",
@@ -39,7 +39,13 @@
     "cli",
     "security",
     "secret-scanner",
-    "pre-commit-hook"
+    "pre-commit-hook",
+    "secrets-detection",
+    "sarif",
+    "github-actions",
+    "guardrails",
+    "ai-coding",
+    "mcp"
   ],
   "dependencies": {
     "@vaultcompass/vault-guard-core": "workspace:*",

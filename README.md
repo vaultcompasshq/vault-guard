@@ -83,7 +83,7 @@ Add to your MCP config (`~/.cursor/mcp.json`, `claude_desktop_config.json`, etc.
 The form above installs the latest version each time the editor starts. To pin one, use the same config with the version in the package argument:
 
 ```json
-      "args": ["-y", "@vaultcompass/vault-guard-mcp@1.15.2"]
+      "args": ["-y", "@vaultcompass/vault-guard-mcp@1.15.3"]
 ```
 
 vault-guard exposes `scan_text`, `scan_file`, and `scan_workspace` tools. Your AI agent can call them before applying any edit that touches secrets.
@@ -465,8 +465,8 @@ then decides the scanner, and there is one pin to bump instead of two that can
 disagree.
 
 **The Action tag and the scanner version are separate numbers, and they do not
-have to match.** `vaultcompasshq/vault-guard@v1.15.2` installs
-`@vaultcompass/vault-guard@1.15.2`. This is a package release, so the two move
+have to match.** `vaultcompasshq/vault-guard@v1.15.3` installs
+`@vaultcompass/vault-guard@1.15.3`. This is a package release, so the two move
 together. They are still allowed to come apart: `vaultcompasshq/vault-guard@v1.7.4`
 installed `@vaultcompass/vault-guard@1.7.0`, because that release changed the
 Action and nothing in the scanner, so there was no new scanner to publish. Read

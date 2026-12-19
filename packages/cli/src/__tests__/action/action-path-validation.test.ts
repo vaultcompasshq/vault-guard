@@ -136,7 +136,7 @@ const INSTALL_STEP = 'Install vault-guard outside the workspace';
 const RUN_STEP = 'Run vault-guard';
 
 const DEFAULT_INPUTS: Record<string, string> = {
-  version: '1.15.2',
+  version: '1.15.3',
   path: '.',
   format: 'sarif',
   'sarif-output': 'vault-guard-results.sarif',
@@ -348,8 +348,8 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     // that does not say which two values disagree sends the reader away to
     // work it out.
     expect(run.stdout).toContain('1.7.0');
-    // The future scanner keeps the shipped patch (2) and moves only the minor.
-    expect(run.stdout).toContain('1.16.2');
+    // The future scanner keeps the shipped patch (3) and moves only the minor.
+    expect(run.stdout).toContain('1.16.3');
     expect(run.stdout).toContain('pull request');
     // And the remedy, which is to stop pinning at all.
     expect(run.stdout).toContain('REMOVE the `version` input');
@@ -374,9 +374,9 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     // below `1.8.0` as text and above it as a version, and refusing it would
     // refuse the very direction this rule exists to leave open.
     const future = scriptWithFutureTagScanner();
-    // The future scanner is 1.16.2 here (the helper moves only the minor), so
-    // 1.16.2 is the equal case and 1.16.3 the higher patch.
-    for (const ok of ['1.16.2', '1.16.3', '1.17.0', '2.0.0', '10.0.0']) {
+    // The future scanner is 1.16.3 here (the helper moves only the minor), so
+    // 1.16.3 is the equal case and 1.16.4 the higher patch.
+    for (const ok of ['1.16.3', '1.16.4', '1.17.0', '2.0.0', '10.0.0']) {
       expect([
         ok,
         runValidateScript(future, { version: ok }, { GITHUB_BASE_REF: 'main' }).status,
@@ -391,11 +391,11 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     const shipped = `${tagScannerPart('MAJOR')}.${tagScannerPart('MINOR')}.${tagScannerPart('PATCH')}`;
     expect(runValidateWith({ version: shipped }, { GITHUB_BASE_REF: 'main' }).status).toBe(0);
     expect(runValidateWith({}, { GITHUB_BASE_REF: 'main' }).status).toBe(0);
-    // 1.15.2 is the scanner this tag ships. 1.15.3 exercises the patch arm
+    // 1.15.3 is the scanner this tag ships. 1.15.4 exercises the patch arm
     // going forward (same major and minor, higher patch) and 1.16.0 the minor
-    // arm. "1.15.1" is below it by one patch, so it is not accepted here; the
+    // arm. "1.15.2" is below it by one patch, so it is not accepted here; the
     // refused list below covers it.
-    for (const ok of ['1.15.2', '1.15.3', '1.16.0', '2.0.0']) {
+    for (const ok of ['1.15.3', '1.15.4', '1.16.0', '2.0.0']) {
       expect([ok, runValidateWith({ version: ok }, { GITHUB_BASE_REF: 'main' }).status]).toEqual([
         ok,
         0,
@@ -403,12 +403,12 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     }
   });
 
-  it('refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0 or 1.15.1 pin on a pull request against the file as shipped', () => {
+  it('refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1 or 1.15.2 pin on a pull request against the file as shipped', () => {
     // The unmodified action.yml, not the synthetic future above. The flag floor
-    // (1.7.0) and the tag scanner (1.15.2) are different numbers now, so 1.7.0,
+    // (1.7.0) and the tag scanner (1.15.3) are different numbers now, so 1.7.0,
     // 1.8.0, 1.9.0, 1.9.1, 1.9.2, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1,
-    // 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0 and 1.15.1 clear the
-    // first and must be stopped by the second. 1.15.1, the release this tag
+    // 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1 and 1.15.2
+    // clear the first and must be stopped by the second. 1.15.2, the release this tag
     // replaces, is the highest scanner below the tag scanner (the patch arm: same
     // major and minor, one patch lower), and 1.14.0 is the highest one on the minor
     // arm (same major, one minor lower). Until this case the real gap between
@@ -433,6 +433,7 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
       '1.14.0',
       '1.15.0',
       '1.15.1',
+      '1.15.2',
     ]) {
       const run = runValidateWith({ version: old }, { GITHUB_BASE_REF: 'main' });
       expect([old, run.status === 0]).toEqual([old, false]);
@@ -445,10 +446,10 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
   it('refuses a pull request pinned to a lower patch at the same major.minor', () => {
     // Written when the shipped tag scanner (1.15.0) had a patch of 0 and this
     // arm had no published version to refuse on the shipped file. The case
-    // above now reaches it there too (1.15.1 against 1.15.2); this one keeps
+    // above now reaches it there too (1.15.2 against 1.15.3); this one keeps
     // driving it whatever the shipped patch is. Here the patch is raised by 2,
-    // making the tag scanner 1.15.4, and 1.15.3 (same major and minor, one
-    // patch lower) is refused by the patch arm alone. 1.15.4 itself and 1.15.5
+    // making the tag scanner 1.15.5, and 1.15.4 (same major and minor, one
+    // patch lower) is refused by the patch arm alone. 1.15.5 itself and 1.15.6
     // still pass.
     const major = tagScannerPart('MAJOR');
     const minor = tagScannerPart('MINOR');
