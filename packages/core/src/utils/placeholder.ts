@@ -317,14 +317,6 @@ function declinedByNewPath(content: string, headerEndOffset: number): boolean {
   const cache: Array<PemLine | undefined> = [];
   let lastIdx = lines.length - 1;
   while (lastIdx >= 1 && ALL_SPACE.test(lines[lastIdx])) lastIdx--;
-  // A real leftover `+` is the one last line of a fold. A ` +` after every
-  // line is concatenation syntax (issue 304). Count only `+`-only lines
-  // before the last: explicit EC bodies also carry whole lines of `/`,
-  // which LONE_PLUS matches, and those must not hide a leftover `+`.
-  let lonePlusLines = 0;
-  for (let j = 1; j < lastIdx; j++) {
-    if (/^\s*\++\s*$/.test(lines[j])) lonePlusLines++;
-  }
   const info = (i: number): PemLine => {
     let l = cache[i];
     if (l === undefined) {
@@ -334,13 +326,7 @@ function declinedByNewPath(content: string, headerEndOffset: number): boolean {
       // not list syntax: keep it as base64.
       if (i === lastIdx && i >= 1 && (l.kind === 'blank' || l.kind === 'b64') && info(i - 1).kind === 'b64') {
         const plus = LONE_PLUS.exec(lines[i]);
-        // A trailing ` +` after a quoted line, after a line that already
-        // ended the body with `=`, or after any earlier `+`-only line, is
-        // concatenation syntax (issue 304), not a leftover base64 character.
-        const prev = info(i - 1).tokens[0] ?? '';
-        if (plus !== null && !/["'`]/.test(lines[i]) && !prev.endsWith('=') && lonePlusLines === 0) {
-          l = { tokens: [plus[1]], kind: 'b64' };
-        }
+        if (plus !== null) l = { tokens: [plus[1]], kind: 'b64' };
       }
       cache[i] = l;
     }
@@ -449,9 +435,8 @@ function classifyPemLine(line: string): PemLine {
   line = line.trim();
   // Peeling `//` as a comment leader would leave nothing of a line of 8 or 9 `/`
   // (an explicit EC key's `ffffffff` folded at 8 or 9 columns), and the body would
-  // lose those characters. A quoted line (`"////////"`) is the same body (issue 304).
-  const bare = line.replace(/^["'`]+/, '').replace(/["'`]+$/, '');
-  if (bare.length >= 8 && SLASH_RUN.test(bare)) return { tokens: [bare], kind: 'b64' };
+  // lose those characters.
+  if (line.length >= 8 && SLASH_RUN.test(line)) return { tokens: [line], kind: 'b64' };
   if (isEllipsisLine(line)) return { tokens: [], kind: 'ellipsis' };
   const tokens: string[] = [];
   for (const raw of line.split(/\s+/)) {
@@ -465,13 +450,8 @@ function classifyPemLine(line: string): PemLine {
     const plusRun = closed.slice(k);
     if (t !== '' && plusRun !== '' && PEM_BASE64.test(`${t}${plusRun}`)) t += plusRun;
     // Likewise a base64 line that begins with `//` (a comment leader peeled off).
-    // The quote of a string literal sits in front of those slashes (issue 304).
-    const unquoted = raw.replace(/^["'`]+/, '');
-    const slashes = /^\/{2,}/.exec(unquoted) ?? /^\/{2,}/.exec(raw);
+    const slashes = /^\/{2,}/.exec(raw);
     if (t !== '' && slashes !== null && PEM_BASE64.test(`${slashes[0]}${t}`)) t = `${slashes[0]}${t}`;
-    // A token that is only a quoted slash run (`"////////"+`) is still body.
-    const core = trimEndSet(unquoted, CLOSERS);
-    if (t === '' && core.length >= 8 && SLASH_RUN.test(core)) t = core;
     if (t !== '') {
       tokens.push(t);
       // The first token that is not base64 settles the line as prose or code; the
