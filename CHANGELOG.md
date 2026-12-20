@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.4] - 2026-12-20
+
+A patch release, and a security release. A private key folded narrower than
+40 columns and written as quoted string lines, behind a `#` or `//` comment
+leader, or with a trailing ` +` continuation, was declined as documentation
+and not reported in some shapes (issue 304); explicit-parameter EC keys were
+hit hardest. Those shapes are now reported. Measured against the published
+1.15.3 on 233,280 generated cases: no case 1.15.3 reports was lost, and an
+independent run of 34,848 cases also lost none. The 1 MB input that made the
+reverted change scan in quadratic time is a timing case and scans in linear
+time, as do the long-run inputs that reach the new readings. That is what was
+measured, not a proof that no key is missed. Still missed, and not addressed here: a `//` comment
+leader with no space before the body, a key written out by `echo "..." >>`
+lines, a few quoted folds whose last line is one character, `/* * */` blocks
+and `&#10;`-joined bodies without an END footer, and a rare explicit EC shape
+whose last line is a lone `+` after a line of only `/`. No exit status, JSON
+key or config key changes. The rest is tests (the second path's cost cases
+count its work instead of timing it against 1.13.4, pull request 308, with an
+internal counter that is not exported), CI pins and documentation.
+
 ### Fixed
 
 - Security (issue 304): a private key folded narrower than 40 columns and written as quoted string lines, behind a `#` or `//` comment leader, or with a trailing ` +` continuation, was declined as documentation and not reported in three shapes: a quoted line that opens with `//` (`"//8AAAA...`) lost its slashes, because the second PEM path peeled them as a comment leader; a token of only `/` and `+` that opens with `//` (`"////////`, or `////////` after `# ` or `// `, an explicit EC key's `ffffffff` folded at 8 or 9 columns) was peeled to nothing; and a trailing ` +` after the last body line was read as a base64 `+`. Explicit-parameter EC keys were hit hardest, because the 6-gram waiver from issue 299 needs the body to decode exactly; other key types lost a character in the same shapes. The second path now reads the region again only where its first reading had to guess: a second reading keeps those slashes as base64, and a third, used only when the last line is only `+` or `/`, also reads that line as syntax. A header is declined only when every reading declines it, so a key 1.15.3 reports is reported by construction; the readings after the first classify again only the lines they read differently, and run only when the region holds such a line. This re-lands the work of pull request 305, which was reverted before 1.15.3 because it stopped reporting some keys 1.15.2 reported and peeled a quote run in quadratic time; this version does neither. Measured against the published 1.15.3 on 180 keys made by openssl and ssh-keygen (RSA, EC on named and explicit curves, Ed25519, X25519, Ed448, OpenSSH), widths 8 to 40, 48, 64 and 76, 18 forms, with and without a footer: 233,280 cases, 168,956 reported by 1.15.3, 207,222 by this change, none lost and 38,266 newly reported. The input the revert named (1 MB of headers, each followed by `x `, 8,100 quotes and `x`) is a timing case, with four more that reach the new readings. Still missed: a quoted fold whose last line is a single `b`, `r`, `u` or `f` (a literal's prefix to the token peeling) on an explicit EC key, 14 of those cases; and a quoted or continued fold whose last line is a lone `+` or `/` (an Ed25519 key at 9 or 21 columns), as in 1.15.3. That is what was measured, not a proof that no key is missed.
