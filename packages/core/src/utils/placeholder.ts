@@ -180,6 +180,11 @@ export function isPasswordHash(value: string): boolean {
  *    random key body spells `fake` by chance about once in 33,000 Ed25519 keys;
  *  - a `=` or `==` counts only as the last line and adds no length, and a last
  *    line of only `+` or `/` characters is the end of the body, not syntax;
+ *  - where that reading has to guess (issue 304), the lines are read again: a
+ *    `//` after a literal's opening quote and a token of 8 or more `/` and `+`
+ *    that opens with `//` are kept as base64, and then also a last line of only
+ *    `+` or `/` is read as syntax (the ` +` of a concatenation). The header is
+ *    declined only when every reading declines it;
  *  - with an END footer the run is the span between the armor lines at any
  *    widths. Only the RFC 1421 header lines of a legacy encrypted key
  *    (`Proc-Type:`, `DEK-Info:`, `Comment:`, case-sensitive, after a literal's
@@ -333,6 +338,66 @@ function declinedByNewPath(content: string, headerEndOffset: number): boolean {
     return l;
   };
 
+  if (!judgedNotABody(lines, hasFooter, info, kindOf)) return false;
+
+  // Issue 304: the same lines read again, for the two places where the reading
+  // above has to guess. First, what a `//` is: the reading above peels it as a
+  // comment leader after a literal's opening quote (`"//8AAAA`) and peels a
+  // token of 8 or more `/` and `+` that opens with `//` to nothing (`"////////`,
+  // or `////////` after a `#` or `//` leader: an explicit EC key's `ffffffff`
+  // folded at 8 or 9 columns). The second reading keeps those slashes as
+  // base64. Second, what a last line of only `+` or `/` is: the readings above
+  // keep it as base64 (a character a fold left alone); the third reading,
+  // which also keeps the slashes, reads it as syntax (the ` +` after a string
+  // concatenation). The header is declined only when every reading declines it,
+  // so a key the first reading reports is reported whatever the others say:
+  // recall is a superset of 1.15.3's by construction. A further reading runs
+  // only when the region holds a line it reads differently, and it classifies
+  // again only those lines; every other line is the first reading's.
+  const twice = READ_TWICE.test(region);
+  const lonePlusLast = lastIdx >= 1 && LONE_PLUS.test(lines[lastIdx]);
+  if (!twice && !lonePlusLast) return true;
+  const keptCache: Array<PemLine | undefined> = [];
+  const kept = (i: number): PemLine => {
+    let l = keptCache[i];
+    if (l === undefined) keptCache[i] = l = classifyPemLine(lines[i], true);
+    return l;
+  };
+  const secondCache: Array<PemLine | undefined> = [];
+  const secondInfo = (i: number): PemLine => {
+    if (!READ_TWICE.test(lines[i])) return info(i);
+    let l = secondCache[i];
+    if (l === undefined) {
+      l = kept(i);
+      // The last line as the first reading reads it.
+      if (i === lastIdx && i >= 1 && (l.kind === 'blank' || l.kind === 'b64') && secondInfo(i - 1).kind === 'b64') {
+        const plus = LONE_PLUS.exec(lines[i]);
+        if (plus !== null) l = { tokens: [plus[1]], kind: 'b64' };
+      }
+      secondCache[i] = l;
+    }
+    return l;
+  };
+  if (twice && !judgedNotABody(lines, hasFooter, secondInfo, kindOf)) return false;
+  if (!lonePlusLast) return true;
+  // A line that `READ_TWICE` does not match is classified the same either way.
+  const thirdInfo = (i: number): PemLine => (i === lastIdx ? kept(i) : secondInfo(i));
+  return judgedNotABody(lines, hasFooter, thirdInfo, kindOf);
+}
+
+/**
+ * Where the two readings of a line can differ (issue 304): a quote (or the
+ * bracket or backslash a literal opens with) directly before `//`, or `//` and
+ * six more `/` or `+`. Each alternative has a fixed length, so a test is linear.
+ */
+const READ_TWICE = /["'`[({\\]\/\/|\/\/[+/]{6}/;
+
+/**
+ * True when the region's lines, read through `info`, do not hold a key body:
+ * the second path's decision once the lines are split. `info` classifies a line
+ * on demand.
+ */
+function judgedNotABody(lines: string[], hasFooter: boolean, info: (i: number) => PemLine, kindOf: () => PemKind | null): boolean {
   const isB64 = (i: PemLine): boolean => i.kind === 'b64';
 
   if (!hasFooter) {
@@ -434,7 +499,17 @@ const SLASH_RUN = /^\/\/[+/]{6,}$/;
  */
 export const pemSecondPathWork = { lines: 0, tokens: 0 };
 
-function classifyPemLine(line: string): PemLine {
+/** What a string literal opens with before its content: a quote, or the bracket or backslash `cleanPemToken` also peels. */
+const OPENERS = new Set(['"', "'", '`', '[', '(', '{', '\\']);
+
+/**
+ * Classify one line of a PEM region. With `second` (issue 304, the second
+ * reading in `declinedByNewPath`), a `//` that follows a literal's opening quote
+ * is kept as base64 rather than peeled as a comment leader, and a token of 8 or
+ * more `/` and `+` that opens with `//`, quoted or not (`"////////`), is a
+ * base64 token rather than a comment leader with nothing after it.
+ */
+function classifyPemLine(line: string, second = false): PemLine {
   pemSecondPathWork.lines++;
   // The common case, a line of nothing but base64: no peeling to do.
   if (line.length >= 10 && PEM_PURE_BASE64.test(line)) return { tokens: [line], kind: 'b64' };
@@ -460,8 +535,17 @@ function classifyPemLine(line: string): PemLine {
     const plusRun = closed.slice(k);
     if (t !== '' && plusRun !== '' && PEM_BASE64.test(`${t}${plusRun}`)) t += plusRun;
     // Likewise a base64 line that begins with `//` (a comment leader peeled off).
-    const slashes = /^\/{2,}/.exec(raw);
+    // Read the second way, the slashes may follow the literal's opening quote,
+    // and a Python prefix before it (`"//8AAAA`, `b'//8A`).
+    const opened = second ? trimStartSet(raw.replace(/^[bBrRuUfF]{1,2}(?=["'`])/, ''), OPENERS) : raw;
+    const slashes = /^\/{2,}/.exec(opened);
     if (t !== '' && slashes !== null && PEM_BASE64.test(`${slashes[0]}${t}`)) t = `${slashes[0]}${t}`;
+    // A token of only `/` and `+` that opens with `//` (`"////////`, the
+    // `ffffffff` of an explicit EC key folded at 8 or 9 columns) is all base64.
+    if (second && t === '' && slashes !== null) {
+      const core = trimEndSet(opened, CLOSERS);
+      if (core.length >= 8 && SLASH_RUN.test(core)) t = core;
+    }
     if (t !== '') {
       tokens.push(t);
       // The first token that is not base64 settles the line as prose or code; the
