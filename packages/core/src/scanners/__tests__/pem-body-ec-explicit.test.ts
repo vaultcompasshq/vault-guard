@@ -1,6 +1,6 @@
 import { createPrivateKey } from 'crypto';
 import { SecretScanner } from '../secret-scanner';
-import { ecExplicitBody, ecP256Body, testBytes, type ExplicitCurve } from './pem-test-bodies';
+import { ecExplicitBody, ecP256Body, randomBody, testBytes, type ExplicitCurve } from './pem-test-bodies';
 
 /**
  * Issue 299. An EC private key written with explicit curve parameters (`openssl
@@ -82,6 +82,86 @@ describe('issue 299: an EC key with explicit curve parameters is reported at eve
 
   it.each(KEYS)('%s at 64 columns is reported, as before', (_name, curve, _crv, type, label) => {
     expect(reported(armor(label, fold(ecExplicitBody(1, curve, type), 64)))).toBe(true);
+  });
+});
+
+describe('issue 304: quoted, commented and plus-continued explicit-parameter folds are reported', () => {
+  const HDR = (label: string): string => `-----BEGIN ${label}PRIVATE KEY-----`;
+  const FTR = (label: string): string => `-----END ${label}PRIVATE KEY-----`;
+  type Form = (label: string, lines: string[], footer: boolean) => string;
+  const FORMS: Array<[string, Form]> = [
+    ['a double-quoted concatenation with \\n escapes', (label, ls, footer) => [`const k = "${HDR(label)}\\n" +`, ...ls.map(l => `  "${l}\\n" +`), footer ? `  "${FTR(label)}\\n";` : '  "";'].join('\n') + '\n'],
+    ['a single-quoted concatenation with \\n escapes', (label, ls, footer) => [`const k = '${HDR(label)}\\n' +`, ...ls.map(l => `  '${l}\\n' +`), footer ? `  '${FTR(label)}\\n';` : "  '';"].join('\n') + '\n'],
+    ['a Python implicit concatenation', (label, ls, footer) => [`k = ("${HDR(label)}\\n"`, ...ls.map(l => `     "${l}\\n"`), ...(footer ? [`     "${FTR(label)}\\n"`] : []), '     )'].join('\n') + '\n'],
+    ['a Python bytes concatenation', (label, ls, footer) => [`k = (b"${HDR(label)}\\n"`, ...ls.map(l => `     b"${l}\\n"`), ...(footer ? [`     b"${FTR(label)}\\n"`] : []), '     )'].join('\n') + '\n'],
+    ['a concatenation without escapes', (label, ls, footer) => [`const k = "${HDR(label)}" +`, ...ls.map(l => `  "${l}" +`), footer ? `  "${FTR(label)}";` : '  "";'].join('\n') + '\n'],
+    ['a JSON array of lines', (label, ls, footer) => [`["${HDR(label)}",`, ...ls.map(l => `  "${l}",`), footer ? `  "${FTR(label)}"]` : '  ""]'].join('\n') + '\n'],
+    ['a trailing " +" continuation', (label, ls, footer) => [HDR(label), ...ls.map(l => `  ${l}\\n +`), ...(footer ? [FTR(label)] : [])].join('\n') + '\n'],
+    ['a "# " comment on every line', (label, ls, footer) => [`# ${HDR(label)}`, ...ls.map(l => `# ${l}`), ...(footer ? [`# ${FTR(label)}`] : [])].join('\n') + '\n'],
+    ['a "// " comment on every line', (label, ls, footer) => [`// ${HDR(label)}`, ...ls.map(l => `// ${l}`), ...(footer ? [`// ${FTR(label)}`] : [])].join('\n') + '\n'],
+  ];
+
+  // Every one of these forms is now reported at every width from 8 to 39 with a
+  // footer (14 to 39 without one, as for the plain form) on the fixed keys.
+  // 1.15.3 missed the quoted forms wherever a fold line opened with `//`, the
+  // continuation form wherever the body ended before its last ` +`, and the
+  // commented forms at 8 and 9 columns, where a line is only `/`.
+  it.each(KEYS)('%s, every form, widths 8 to 39 with a footer and 14 to 39 without', (_name, curve, _crv, type, label) => {
+    const b64 = ecExplicitBody(1, curve, type);
+    const missed: string[] = [];
+    for (const [form, make] of FORMS) {
+      for (let w = 8; w <= 39; w++) {
+        if (!reported(make(label, fold(b64, w), true))) missed.push(`${form} at ${w}`);
+        if (w >= 14 && !reported(make(label, fold(b64, w), false))) missed.push(`${form} at ${w} without a footer`);
+      }
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it('a quoted line that opens with // is read with its slashes as base64', () => {
+    const b64 = ecExplicitBody(1, 'prime256v1', 'sec1');
+    const w = [...Array(32).keys()].map(i => i + 8).find(n => fold(b64, n).some(l => l.startsWith('//') && !/^[+/]+$/.test(l)));
+    expect(w).toBeDefined();
+    expect(reported(FORMS[0][1]('EC ', fold(b64, w!), true))).toBe(true);
+  });
+
+  it('a named-curve key and an RSA key in the same quoted forms stay reported', () => {
+    for (const [, make] of FORMS) {
+      expect(reported(make('EC ', fold(ecP256Body(1), 32), true))).toBe(true);
+      expect(reported(make('RSA ', fold(randomBody(1200, 1), 32), true))).toBe(true);
+    }
+  });
+
+  // A last line of only `+` or `/` is still a character a fold left alone when
+  // nothing says it is concatenation syntax. 1.15.3 reported these; the change
+  // reverted in pull request 306 did not report the quoted ones without a footer.
+  it('a fold whose last line is a lone + or / is still a body, bare and with each line quoted', () => {
+    for (const last of ['+', '/']) {
+      const lines = fold(`${randomBody(63, 1)}${last}`, 21);
+      expect(lines[lines.length - 1]).toBe(last);
+      for (const footer of [true, false]) {
+        expect(reported(armor('', lines, footer))).toBe(true);
+        expect(reported(armor('', lines.map(l => `"${l}"`), footer))).toBe(true);
+      }
+    }
+  });
+
+  it('an explicit EC key whose last fold line is a lone + is still reported', () => {
+    const lines = fold(ecExplicitBody(58, 'secp256k1', 'pkcs8'), 19);
+    expect(lines[lines.length - 1]).toBe('+');
+    expect(reported(armor('', lines))).toBe(true);
+  });
+});
+
+describe('issue 304: quoted // lines in documentation stay silent', () => {
+  const HDR = '-----BEGIN EC PRIVATE KEY-----';
+  it.each([
+    ['comments quoted inside a string', [`x = "${HDR}\\n" +`, '  "// your key here\\n" +', '  "// goes on these lines\\n";'].join('\n') + '\n'],
+    ['quoted URLs after a label', [`const label = '${HDR}';`, 'const a = "//cdn.example.com/script.js";', 'const b = "//cdn.example.com/style.css";'].join('\n') + '\n'],
+    ['a banner of slashes after a label', [`// ${HDR}`, '////////////////////////////////', '// see docs/keys.md', '////////////////////////////////'].join('\n') + '\n'],
+    ['quoted filler that opens with //', [`k = ("${HDR}\\n"`, ...Array.from({ length: 8 }, () => '     "//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\\n"'), '     )'].join('\n') + '\n'],
+  ])('%s', (_name, text) => {
+    expect(reported(text)).toBe(false);
   });
 });
 

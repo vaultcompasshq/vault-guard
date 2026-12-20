@@ -296,6 +296,34 @@ describe('long runs of syntax characters are judged in linear time', () => {
     reported(text, PEM_RULE);
     expect(Date.now() - t0).toBeLessThan(8000);
   });
+
+  // Issue 304. The change reverted in pull request 306 stripped a line's closing
+  // quotes with `["'`]+$`, which retries from every quote of a run that is not
+  // at the end of the line: this input took 45.9 s against 149 ms for 1.15.2.
+  it('1 MB of headers each followed by "x ", 8100 quotes and "x" is scanned in seconds', () => {
+    const text = `${HDR}\nx ${'"'.repeat(8100)}x\n`.repeat(123);
+    expect(text.length).toBeGreaterThan(1e6);
+    const t0 = Date.now();
+    reported(text, PEM_RULE);
+    expect(Date.now() - t0).toBeLessThan(8000);
+  });
+
+  // Issue 304: inputs that reach the second and third readings of
+  // `declinedByNewPath` (a `//` after a quote, a run of `/`, a last line of `+`)
+  // with a long run in the place each of their expressions scans. Each case was
+  // measured against a quadratic form of the expression it covers, put in on
+  // purpose: see the pull request for the numbers.
+  it.each([
+    ['a quote, "//", 8000 quotes and a "+" (the closing-quote trim)', `${HDR}\n"//${'"'.repeat(8000)}+\n`],
+    ['a quoted base64 token, then 8000 quotes not followed by "//" (the opening-quote trim)', `${HDR}\n"//AbCd ${'"'.repeat(8000)}x\n`],
+    ['8000 "/" and an "x" (the test for a run of slashes)', `${HDR}\n${'/'.repeat(8000)}x\n`],
+    ['8000 quotes and an "x" (the test for a quote before "//")', `${HDR}\n${'"'.repeat(8000)}x\n`],
+    ['a "//" line, then a last line of 8000 "+" and an "x" (the lone-plus test)', `${HDR}\n"//AbCd\n${'+'.repeat(8000)}x\n`],
+  ])('issue 304: a header followed by %s, 40 times', (_name, text) => {
+    const t0 = Date.now();
+    for (let i = 0; i < 40; i++) isPemHeaderWithoutBody(text, HDR.length);
+    expect(Date.now() - t0).toBeLessThan(1500);
+  });
 });
 
 describe('reviewer shapes that 1.13.4 reported are still reported', () => {
@@ -447,6 +475,9 @@ describe('the second path stays cheap where 1.13.4 declined at once', () => {
     ['header labels followed by 60 lines of code', mk(`x = '${HDR}';\n${code.repeat(60)}`, 2e5), 2, 6],
     ['a long run of spaces after a header', mk(`${HDR}\n${' '.repeat(8000)}x\n`, 2e5), 0, 0],
     ['a long run of ". . ." after a header', mk(`${HDR}\n${'. '.repeat(3000)}\n`, 2e5), 3, 2],
+    // Issue 304: the second reading classifies again only a line it reads
+    // differently (here the quoted URL), not every line it walks.
+    ['header labels followed by code with quoted "//" URLs', mk(`x = '${HDR}';\nconst src = "//cdn.example.com/a.js";\n${code.repeat(6)}`, 2e5), 3, 7],
   ])('%s: a line or two classified per header, not the region', (_name, text, lines, tokens) => {
     const w = workPerHeader(text);
     expect(w.headers).toBeGreaterThan(20);
