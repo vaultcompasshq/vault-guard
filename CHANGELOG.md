@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.4, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.4 commit. The conductor, dep-guard and intent-guard pins are unchanged.
+
 ## [1.15.4] - 2026-12-20
 
 A patch release, and a security release. A private key folded narrower than
