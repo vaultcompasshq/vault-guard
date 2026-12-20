@@ -426,7 +426,16 @@ const PEM_PURE_BASE64 = /^[A-Za-z0-9+/]{10,}={0,2}$/;
 /** A line of only `/` and `+` that opens with `//`: base64 of `ff` bytes, not a comment leader with nothing after it (issue 299). */
 const SLASH_RUN = /^\/\/[+/]{6,}$/;
 
+/**
+ * @internal The work the second path has done since the counters were last
+ * zeroed: lines classified and whitespace-separated pieces of a line peeled.
+ * Read by the cost test, which counts work instead of timing it (issue 291);
+ * not part of the package API.
+ */
+export const pemSecondPathWork = { lines: 0, tokens: 0 };
+
 function classifyPemLine(line: string): PemLine {
+  pemSecondPathWork.lines++;
   // The common case, a line of nothing but base64: no peeling to do.
   if (line.length >= 10 && PEM_PURE_BASE64.test(line)) return { tokens: [line], kind: 'b64' };
   if (ALL_SPACE.test(line)) return { tokens: [], kind: 'empty' };
@@ -440,6 +449,7 @@ function classifyPemLine(line: string): PemLine {
   if (isEllipsisLine(line)) return { tokens: [], kind: 'ellipsis' };
   const tokens: string[] = [];
   for (const raw of line.split(/\s+/)) {
+    pemSecondPathWork.tokens++;
     let t = cleanPemToken(raw);
     // A trailing `+` is peeled as list syntax but is also a base64 character, and
     // one in six Ed25519 bodies has one at a fold boundary: keep it when the token
