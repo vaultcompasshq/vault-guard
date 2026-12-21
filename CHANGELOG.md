@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.4, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.4 commit. The conductor, dep-guard and intent-guard pins are unchanged.
+- The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.4, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.4 commit.
+- The guardrails job in CI runs the conductor Action at v1.3.1 (from v1.2.0), and the other family devDependencies move to what that release defaults to: conductor 1.3.1, dep-guard 0.23.1 and intent-guard 1.13.1. Nothing shipped in the package changes.
 
 ## [1.15.4] - 2026-12-20
 
