@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The Windows `pre-commit.cmd` companion let a commit through when the scanner crashed (issue 283). It tested `if errorlevel 2`, then `if errorlevel 1`, and cmd reads those as "N or greater", so a negative status, which is how Windows reports a crashed process (0xC0000005 is -1073741819), passed both tests and reached `no secrets in staged files` and `exit /b 0`: the commit went through with no finished scan. A status of 3 or more (9009, "not recognized") blocked, but as a scan that "could not complete". The script now reads the status once, on the line after the scan, and tests exact values as the POSIX templates do: 0 passes, 1 is findings, 2 could not complete, and any other value, negative or 3 and above, blocks the commit with `COMMIT BLOCKED: vault-guard could not run` and `vault-guard: the scan could not run (exit status N), so nothing was checked.` An environment variable named `ERRORLEVEL`, which would hide the real status from the script, is cleared first. The `test (windows)` CI job now runs the installed script with cmd.exe against a stub scanner that ends with 0, 1, 2, 3, 9009 and -1073741819. Only the `.cmd` file is affected: `git.exe` runs the POSIX `pre-commit` through sh, and the POSIX scripts already blocked on any status they do not know and are unchanged.
+- **Windows users must run `vault-guard install-hook` again in each repository.** Upgrading the package does not change a hook that is already installed. The command replaces an old `pre-commit.cmd` even though it reports `Hook already installed (POSIX + Windows .cmd companion)`. It does not replace it when it refuses the install, which it does when the `pre-commit` beside it is a vault-guard hook that was edited after install: remove the edits, or pass `--force` to discard them, and run it again. A `pre-commit.cmd` that does not hold both `vault-guard` and `scan --staged` is taken as somebody else's and is left alone.
+
 ### Changed
 
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.4, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.4 commit.

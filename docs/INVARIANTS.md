@@ -2187,10 +2187,29 @@ blocks, and the last line has the same shape and no bypass hint`. The
 five could-not-run cases of each template (15 in all) were red against the
 1.14.0 templates, and the status 0, 1 and 2 cases green.
 
-**Known limits.** The Windows `pre-commit.cmd` companion is unchanged: it
-tests `errorlevel 2` first, so any status of 2 or more gets the
-could-not-complete message (no false "secrets detected"), but it does not
-print the new line, and a negative status falls through both tests. A hook
+**The Windows `pre-commit.cmd` companion follows the same rule** (issue 283).
+Through 1.15.4 it tested `if errorlevel 2` and then `if errorlevel 1`, which
+cmd reads as "N or greater": a negative status, how Windows reports a crashed
+process, passed both and reached the success branch, so the commit went
+through with nothing scanned. It now captures `%ERRORLEVEL%` on the line after
+the scan and compares it with 0, 2 and 1 exactly; the end of the script, which
+every other value reaches, blocks with the POSIX templates' could-not-run
+line. `exit /b 0` stands in one place, the status 0 block. An inherited
+variable named `ERRORLEVEL` hides cmd's own, so the script clears it before
+the scan. Enforced by `NATIVE_HOOK_CMD` and `couldNotRunStatus`;
+`pre-commit-hook.test.ts`, the `Windows .cmd companion: the text of the status
+tests` block (every platform); and `windows-cmd-hook.test.ts`, which the
+`test (windows)` CI job runs: cmd.exe runs the installed script against a stub
+`vault-guard.cmd` that ends with 0, 1, 2, 3, 9009 and -1073741819, and against
+the 1.15.4 bytes, which must still show the defect there. That file's cmd.exe
+cases are skipped on any other platform, and its name must not hold
+`pre-commit-hook`, which `pnpm test:windows` ignores.
+
+**Known limits.** The branch of `pre-commit.cmd` for `vault-guard` not being
+on the PATH blocks but keeps its older, shorter line. The companion is
+rewritten by every `install-hook` that succeeds, and an install that is
+refused (an edited vault-guard `pre-commit` without `--force`) leaves the old
+one in place. A POSIX hook
 written by an earlier release is `owned` and `install-hook` leaves it as it
 is, so the new text reaches a repository only when the hook is removed and
 installed again. Under husky the last line a person sees is husky's own
