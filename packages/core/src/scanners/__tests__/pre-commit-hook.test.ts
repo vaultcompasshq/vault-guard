@@ -2359,19 +2359,90 @@ describe('PreCommitHook', () => {
       });
     });
 
-    it('checks errorlevel 2 before errorlevel 1 in the Windows .cmd companion', () => {
-      setUpRepo();
-      preCommitHook.install({ manager: 'native' });
+    /**
+     * Issue 283: `if errorlevel N` is true for N or greater, so a negative
+     * status (a crashed process on Windows) passed both tests and reached the
+     * success branch, and 3 or more was reported as a scan that started. These
+     * cases read the script's text on every platform; windows-cmd-hook.test.ts
+     * runs it with cmd.exe on Windows.
+     */
+    describe('Windows .cmd companion: the text of the status tests', () => {
+      const SCAN = 'call vault-guard scan --staged';
+      let cmd: string;
+      let lines: string[];
 
-      const cmd = fs.readFileSync(path.join(hooksDir, 'pre-commit.cmd'), 'utf-8');
+      beforeEach(() => {
+        setUpRepo();
+        preCommitHook.install({ manager: 'native' });
+        cmd = fs.readFileSync(path.join(hooksDir, 'pre-commit.cmd'), 'utf-8');
+        lines = cmd.split('\r\n');
+      });
 
-      // Anchor after the scan call: an earlier `if errorlevel 1` guards the
-      // command-not-found check and is not part of this ordering.
-      const afterScan = cmd.slice(cmd.indexOf('call vault-guard scan --staged'));
-      expect(afterScan).toContain('errorlevel 2');
-      // `if errorlevel N` is true for anything >= N, so the 2 branch is only
-      // ever reachable when it is tested first.
-      expect(afterScan.indexOf('errorlevel 2')).toBeLessThan(afterScan.indexOf('errorlevel 1'));
+      it('is plain ASCII with CRLF line ends, so cmd.exe reads it as written under any code page', () => {
+        expect(cmd).toMatch(/^[\r\n\x20-\x7E]+$/);
+        expect(cmd.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
+        expect(cmd.endsWith('exit /b 1\r\n')).toBe(true);
+      });
+
+      /** The lines of the `if` block that tests for exactly this status. */
+      const blockFor = (status: number): string[] => {
+        const open = lines.indexOf(`if "%VAULT_GUARD_STATUS%" EQU "${status}" (`);
+        expect(open).toBeGreaterThan(lines.indexOf(SCAN));
+        return lines.slice(open + 1, lines.indexOf(')', open));
+      };
+
+      it('captures ERRORLEVEL on the line right after the scan, before anything can change it', () => {
+        expect(lines[lines.indexOf(SCAN) + 1]).toBe('set "VAULT_GUARD_STATUS=%ERRORLEVEL%"');
+      });
+
+      it('tests exact values after the scan, never `if errorlevel N`', () => {
+        const code = lines.slice(lines.indexOf(SCAN) + 1).filter(line => !/^\s*REM\b/i.test(line));
+
+        expect(code.filter(line => /if\s+(?:not\s+)?errorlevel/i.test(line))).toEqual([]);
+        expect(code.filter(line => /^if /.test(line))).toEqual([
+          'if "%VAULT_GUARD_STATUS%" EQU "0" (',
+          'if "%VAULT_GUARD_STATUS%" EQU "2" (',
+          'if "%VAULT_GUARD_STATUS%" EQU "1" (',
+        ]);
+      });
+
+      it('exits 0 in one place, the status 0 block', () => {
+        expect(lines.filter(line => line.trim() === 'exit /b 0')).toHaveLength(1);
+        expect(blockFor(0).join('\n')).toMatch(/vault-guard: no secrets in staged files\n\s*exit \/b 0$/);
+      });
+
+      it('blocks with its own message on 1 and on 2', () => {
+        expect(blockFor(1).join('\n')).toMatch(/COMMIT BLOCKED: secrets detected in staged files[^]*exit \/b 1$/);
+        expect(blockFor(2).join('\n')).toMatch(/COMMIT BLOCKED: vault-guard could not complete the scan[^]*exit \/b 1$/);
+      });
+
+      it('falls through to a block that says the scan could not run, in the words of the POSIX templates', () => {
+        const posix = fs.readFileSync(hookPath, 'utf-8');
+        const posixLine = /echo "(vault-guard: the scan could not run \(exit status \$status\)[^"]*)"/.exec(posix)![1];
+        const end = lines.slice(lines.lastIndexOf(')') + 1).filter(line => line !== '' && !/^REM\b/.test(line));
+
+        expect(end[0]).toBe('echo.');
+        expect(end[1]).toContain('COMMIT BLOCKED: vault-guard could not run');
+        expect(end[2]).toBe(`echo ${posixLine.replace('$status', '%VAULT_GUARD_STATUS%')}`);
+        expect(end[3]).toBe('exit /b 1');
+        expect(end).toHaveLength(4);
+      });
+
+      it('clears inherited variables before the scan, so the environment cannot supply the status', () => {
+        const before = lines.slice(0, lines.indexOf(SCAN));
+
+        expect(before).toContain('setlocal EnableExtensions DisableDelayedExpansion');
+        expect(before).toContain('set "ERRORLEVEL="');
+        expect(before).toContain('set "VAULT_GUARD_STATUS="');
+      });
+
+      it('expands nothing and leaves no bare parenthesis inside a block, and uses no delayed expansion', () => {
+        for (const line of [0, 1, 2].flatMap(blockFor)) {
+          expect(line).not.toMatch(/%/);
+          expect(line).not.toMatch(/(?:^|[^^])[()]/);
+        }
+        expect(cmd).not.toContain('!');
+      });
     });
   });
 });

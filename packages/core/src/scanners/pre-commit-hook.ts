@@ -293,14 +293,17 @@ function codeOnly(line: string): string {
  * flag: the last line is what a person or an agent acts on, and bypassing a
  * check that never ran is not the remedy (audit 2026-12-08, M1).
  *
- * Shell text: each is the argument of an `echo`, inside double quotes.
+ * Shell text: each is the argument of an `echo`, inside double quotes. The cmd
+ * companion prints the status line too, with its own spelling of the variable;
+ * the line holds no cmd operator, and it stands outside any `( ... )` block
+ * there because it holds parentheses.
  */
 const COULD_NOT_RUN_NOT_FOUND =
   'vault-guard: the scan could not run (vault-guard is not on the PATH of the shell that ran git), ' +
   'so nothing was checked. Likely fix: install it (npm i -g @vaultcompass/vault-guard) or put it on that PATH, ' +
   'then commit again.';
-const couldNotRunStatus = (statusVar: string): string =>
-  `vault-guard: the scan could not run (exit status $${statusVar}), so nothing was checked. ` +
+const couldNotRunStatus = (status: string): string =>
+  `vault-guard: the scan could not run (exit status ${status}), so nothing was checked. ` +
   'Likely fix: make sure node and vault-guard are on the PATH of the shell that ran git, then commit again.';
 
 /**
@@ -312,7 +315,7 @@ const couldNotRunStatus = (statusVar: string): string =>
  * of the decision and skips the check for every other file in the commit
  * (audit 2026-12-09, item 4e). Shell and cmd text alike: it holds no double
  * quote, no `$`, no parenthesis and no `%`, so it is safe inside a POSIX
- * `echo "..."` and inside a cmd `if errorlevel 1 ( ... )` block.
+ * `echo "..."` and inside a cmd `if ... ( ... )` block.
  */
 const FINDINGS_NEXT_STEP =
   'Remove the secret or unstage the file, then commit again. If a finding is not a secret, ' +
@@ -341,7 +344,7 @@ if command -v vault-guard >/dev/null 2>&1; then
       echo "💡 ${FINDINGS_NEXT_STEP}"
     else
       echo "❌ COMMIT BLOCKED: vault-guard could not run"
-      echo "${couldNotRunStatus('vault_guard_status')}"
+      echo "${couldNotRunStatus('$vault_guard_status')}"
     fi
     exit 1
   fi
@@ -567,42 +570,77 @@ fi
 # Any other status (126, 127, a signal) is not the scanner's: it never ran.
 # Still blocked, and said as what it is, with no bypass hint.
 echo "❌ COMMIT BLOCKED: vault-guard could not run"
-echo "${couldNotRunStatus('status')}"
+echo "${couldNotRunStatus('$status')}"
 exit 1
 `;
+
+/** LF to CRLF, the line end cmd.exe expects in a script. */
+function withCrlf(text: string): string {
+  return text.replace(/\n/g, '\r\n');
+}
 
 /**
  * Optional `pre-commit.cmd` beside the POSIX hook. Git for Windows runs the
  * extensionless `pre-commit` via sh; a few clients may invoke `.cmd` directly.
+ *
+ * The status contract is the POSIX templates': 0 passes, 1 is findings, 2 could
+ * not complete, and anything else means the scan never ran, which blocks. Only
+ * exact values are tested, and the end of the script, which every other value
+ * reaches, blocks (issue 283: `if errorlevel N` is true for N or greater, so a
+ * negative status, a crashed process on Windows, used to reach the success
+ * branch). Five cmd rules the text depends on:
+ *
+ * - The file is plain ASCII with CRLF line ends. Through 1.15.4 it was UTF-8
+ *   with LF line ends, and on the Windows CI runner cmd.exe lost its place in
+ *   it, ran fragments of lines and never reached the scan.
+ * - The status is read once, on the line after the scan, because almost any
+ *   command can change ERRORLEVEL.
+ * - An environment variable named ERRORLEVEL hides the dynamic one, so it is
+ *   cleared first, inside `setlocal`.
+ * - `%NAME%` inside a `( ... )` block is replaced when the whole block is read,
+ *   so nothing is expanded in one, and delayed expansion is off.
+ * - The comparison is quoted, so an empty value is not a syntax error but one
+ *   more value that is not 0.
  */
-const NATIVE_HOOK_CMD = `@echo off
+const NATIVE_HOOK_CMD = withCrlf(`@echo off
 REM vault-guard pre-commit (installed by @vaultcompass/vault-guard)
+setlocal EnableExtensions DisableDelayedExpansion
 where vault-guard >nul 2>&1
 if errorlevel 1 (
-  echo ❌ vault-guard: command not found ^(install: npm i -g @vaultcompass/vault-guard^)
+  echo vault-guard: command not found ^(install: npm i -g @vaultcompass/vault-guard^)
   exit /b 1
 )
 
-echo 🔍 vault-guard: scanning staged files...
+echo vault-guard: scanning staged files...
+REM An inherited variable named ERRORLEVEL would hide the real status.
+set "ERRORLEVEL="
+set "VAULT_GUARD_STATUS="
 call vault-guard scan --staged
-REM \`if errorlevel N\` is true for anything >= N, so 2 must be tested BEFORE
-REM 1 or an incomplete scan would fall into the secrets-detected branch.
-if errorlevel 2 (
+set "VAULT_GUARD_STATUS=%ERRORLEVEL%"
+REM Exact values only: a crashed process has a negative status on Windows.
+if "%VAULT_GUARD_STATUS%" EQU "0" (
+  echo vault-guard: no secrets in staged files
+  exit /b 0
+)
+if "%VAULT_GUARD_STATUS%" EQU "2" (
   echo.
-  echo ❌ COMMIT BLOCKED: vault-guard could not complete the scan
+  echo COMMIT BLOCKED: vault-guard could not complete the scan
   echo    See the message above for what went unexamined. This commit has not been checked.
   exit /b 1
 )
-if errorlevel 1 (
+if "%VAULT_GUARD_STATUS%" EQU "1" (
   echo.
-  echo ❌ COMMIT BLOCKED: secrets detected in staged files
-  echo 💡 ${FINDINGS_NEXT_STEP}
+  echo COMMIT BLOCKED: secrets detected in staged files
+  echo ${FINDINGS_NEXT_STEP}
   exit /b 1
 )
 
-echo ✅ vault-guard: no secrets in staged files
-exit /b 0
-`;
+REM Any other status is not the scanner's: it never ran, or it crashed.
+echo.
+echo COMMIT BLOCKED: vault-guard could not run
+echo ${couldNotRunStatus('%VAULT_GUARD_STATUS%')}
+exit /b 1
+`);
 
 /** Husky-friendly hook (sources \`_/husky.sh\` when present). */
 const HUSKY_HOOK_SCRIPT = `#!/usr/bin/env sh
@@ -643,7 +681,7 @@ if [ "$status" -ne 0 ]; then
   # Still blocked, and said as what it is, with no bypass hint.
   echo ""
   echo "❌ COMMIT BLOCKED: vault-guard could not run"
-  echo "${couldNotRunStatus('status')}"
+  echo "${couldNotRunStatus('$status')}"
   exit 1
 fi
 echo "✅ vault-guard: no secrets in staged files"
