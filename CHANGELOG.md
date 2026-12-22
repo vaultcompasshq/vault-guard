@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.5] - 2026-12-22
+
+A patch release, and a security release, with one fix (issue 283). The Windows
+`pre-commit.cmd` companion hook read the scanner's exit status with
+`if errorlevel`, which is true for that number or greater, so a negative
+status, which is how Windows reports a crashed scanner, passed both tests and
+the commit went through with no finished scan. It now lets a commit through
+only when the status is exactly 0; any other status blocks it, and one that is
+not 1 or 2 is reported as a scan that could not run. The file is also plain
+ASCII with CRLF line ends now. Only clients that run `pre-commit.cmd` directly
+are affected: Git for Windows runs the extensionless `pre-commit` hook through
+sh and never runs the `.cmd` file, and no affected client is known.
+Upgrading the package does not change a `pre-commit.cmd` that is already
+installed. To replace it, run `vault-guard install-hook` again in each
+repository that has one. When the `pre-commit` beside it is the vault-guard
+hook as installed, the command replaces the old `pre-commit.cmd`, even though
+it reports `Hook already installed (POSIX + Windows .cmd companion)`. When
+that `pre-commit` was edited after install, the command refuses and leaves the
+old `pre-commit.cmd` in place: remove the edits, or pass `--force` to discard
+them, which replaces both files. A `pre-commit.cmd` that does not hold both
+`vault-guard` and `scan --staged` is taken as somebody else's and is left
+alone. Nothing changes on macOS or Linux: the POSIX hook text is byte-identical
+to 1.15.4. No exit status, JSON key or config key changes. Still open, and not
+fixed here: in the `.cmd` hook, a file named like the scanner
+(`vault-guard.cmd`, `.bat` or `.exe`) at the repository root can run in
+place of the scanner, because cmd.exe looks in the current directory first
+(issue 316); it reaches the same clients, and no affected client is known. The
+rest is CI pins, development dependencies and documentation.
+
 ### Security
 
 - The Windows `pre-commit.cmd` companion let a commit through when the scanner crashed (issue 283). It tested `if errorlevel 2`, then `if errorlevel 1`, and cmd reads those as "N or greater", so a negative status, which is how Windows reports a crashed process (0xC0000005 is -1073741819), passed both tests and reached `no secrets in staged files` and `exit /b 0`: the commit went through with no finished scan. A status of 3 or more (9009, "not recognized") blocked, but as a scan that "could not complete". The script now reads the status once, on the line after the scan, and tests exact values as the POSIX templates do: 0 passes, 1 is findings, 2 could not complete, and any other value, negative or 3 and above, blocks the commit with `COMMIT BLOCKED: vault-guard could not run` and `vault-guard: the scan could not run (exit status N), so nothing was checked.` An environment variable named `ERRORLEVEL`, which would hide the real status from the script, is cleared first. The `test (windows)` CI job now runs the installed script with cmd.exe, under three code pages, against a stub scanner that ends with 0, 1, 2, 3, 9009 and -1073741819. Only the `.cmd` file is affected: `git.exe` runs the POSIX `pre-commit` through sh, and the POSIX scripts already blocked on any status they do not know and are unchanged.
