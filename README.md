@@ -124,8 +124,8 @@ Husky/Lefthook/pre-commit managers still use their own runners. CI runs
 `pnpm test:windows` (core + CLI unit tests, and the `pre-commit.cmd` file run by
 cmd.exe against a stub scanner, excluding other hook/proxy integration).
 **If `pre-commit.cmd` was installed by 1.15.4 or earlier, run
-`vault-guard install-hook` again in that repository**: the older file let a
-commit through when the scanner crashed, and upgrading the package does not
+`vault-guard install-hook` again in that repository**: the older file
+could let a commit through when the scanner crashed, and upgrading the package does not
 change an installed hook.
 
 When the hook blocks a commit on a finding that is not a secret, record that

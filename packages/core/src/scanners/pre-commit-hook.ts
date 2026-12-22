@@ -574,6 +574,11 @@ echo "${couldNotRunStatus('$status')}"
 exit 1
 `;
 
+/** LF to CRLF, the line end cmd.exe expects in a script. */
+function withCrlf(text: string): string {
+  return text.replace(/\n/g, '\r\n');
+}
+
 /**
  * Optional `pre-commit.cmd` beside the POSIX hook. Git for Windows runs the
  * extensionless `pre-commit` via sh; a few clients may invoke `.cmd` directly.
@@ -583,8 +588,11 @@ exit 1
  * exact values are tested, and the end of the script, which every other value
  * reaches, blocks (issue 283: `if errorlevel N` is true for N or greater, so a
  * negative status, a crashed process on Windows, used to reach the success
- * branch). Four cmd rules the text depends on:
+ * branch). Five cmd rules the text depends on:
  *
+ * - The file is plain ASCII with CRLF line ends. Through 1.15.4 it was UTF-8
+ *   with LF line ends, and on the Windows CI runner cmd.exe lost its place in
+ *   it, ran fragments of lines and never reached the scan.
  * - The status is read once, on the line after the scan, because almost any
  *   command can change ERRORLEVEL.
  * - An environment variable named ERRORLEVEL hides the dynamic one, so it is
@@ -594,16 +602,16 @@ exit 1
  * - The comparison is quoted, so an empty value is not a syntax error but one
  *   more value that is not 0.
  */
-const NATIVE_HOOK_CMD = `@echo off
+const NATIVE_HOOK_CMD = withCrlf(`@echo off
 REM vault-guard pre-commit (installed by @vaultcompass/vault-guard)
 setlocal EnableExtensions DisableDelayedExpansion
 where vault-guard >nul 2>&1
 if errorlevel 1 (
-  echo ❌ vault-guard: command not found ^(install: npm i -g @vaultcompass/vault-guard^)
+  echo vault-guard: command not found ^(install: npm i -g @vaultcompass/vault-guard^)
   exit /b 1
 )
 
-echo 🔍 vault-guard: scanning staged files...
+echo vault-guard: scanning staged files...
 REM An inherited variable named ERRORLEVEL would hide the real status.
 set "ERRORLEVEL="
 set "VAULT_GUARD_STATUS="
@@ -611,28 +619,28 @@ call vault-guard scan --staged
 set "VAULT_GUARD_STATUS=%ERRORLEVEL%"
 REM Exact values only: a crashed process has a negative status on Windows.
 if "%VAULT_GUARD_STATUS%" EQU "0" (
-  echo \u2705 vault-guard: no secrets in staged files
+  echo vault-guard: no secrets in staged files
   exit /b 0
 )
 if "%VAULT_GUARD_STATUS%" EQU "2" (
   echo.
-  echo ❌ COMMIT BLOCKED: vault-guard could not complete the scan
+  echo COMMIT BLOCKED: vault-guard could not complete the scan
   echo    See the message above for what went unexamined. This commit has not been checked.
   exit /b 1
 )
 if "%VAULT_GUARD_STATUS%" EQU "1" (
   echo.
-  echo ❌ COMMIT BLOCKED: secrets detected in staged files
-  echo 💡 ${FINDINGS_NEXT_STEP}
+  echo COMMIT BLOCKED: secrets detected in staged files
+  echo ${FINDINGS_NEXT_STEP}
   exit /b 1
 )
 
 REM Any other status is not the scanner's: it never ran, or it crashed.
 echo.
-echo \u274C COMMIT BLOCKED: vault-guard could not run
+echo COMMIT BLOCKED: vault-guard could not run
 echo ${couldNotRunStatus('%VAULT_GUARD_STATUS%')}
 exit /b 1
-`;
+`);
 
 /** Husky-friendly hook (sources \`_/husky.sh\` when present). */
 const HUSKY_HOOK_SCRIPT = `#!/usr/bin/env sh

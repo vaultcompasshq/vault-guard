@@ -2375,7 +2375,13 @@ describe('PreCommitHook', () => {
         setUpRepo();
         preCommitHook.install({ manager: 'native' });
         cmd = fs.readFileSync(path.join(hooksDir, 'pre-commit.cmd'), 'utf-8');
-        lines = cmd.split('\n');
+        lines = cmd.split('\r\n');
+      });
+
+      it('is plain ASCII with CRLF line ends, so cmd.exe reads it as written under any code page', () => {
+        expect(cmd).toMatch(/^[\r\n\x20-\x7E]+$/);
+        expect(cmd.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
+        expect(cmd.endsWith('exit /b 1\r\n')).toBe(true);
       });
 
       /** The lines of the `if` block that tests for exactly this status. */

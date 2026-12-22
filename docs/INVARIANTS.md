@@ -2196,17 +2196,22 @@ the scan and compares it with 0, 2 and 1 exactly; the end of the script, which
 every other value reaches, blocks with the POSIX templates' could-not-run
 line. `exit /b 0` stands in one place, the status 0 block. An inherited
 variable named `ERRORLEVEL` hides cmd's own, so the script clears it before
-the scan. Enforced by `NATIVE_HOOK_CMD` and `couldNotRunStatus`;
+the scan. The file is plain ASCII with CRLF line ends: through 1.15.4 it was
+UTF-8 with LF line ends, and on the Windows CI runner cmd.exe lost its place
+in it, ran fragments of lines, never reached the scan and blocked every
+commit. Reading the text could not show that; running it did. Enforced by `NATIVE_HOOK_CMD` and `couldNotRunStatus`;
 `pre-commit-hook.test.ts`, the `Windows .cmd companion: the text of the status
 tests` block (every platform); and `windows-cmd-hook.test.ts`, which the
 `test (windows)` CI job runs: cmd.exe runs the installed script against a stub
-`vault-guard.cmd` that ends with 0, 1, 2, 3, 9009 and -1073741819, and against
-the 1.15.4 bytes, which must still show the defect there. That file's cmd.exe
+`vault-guard.cmd` that ends with 0, 1, 2, 3, 9009 and -1073741819, under the
+job's own code page, 437 and 65001, and runs the 1.15.4 commands in a readable
+form, which must still show the defect there. That file's cmd.exe
 cases are skipped on any other platform, and its name must not hold
 `pre-commit-hook`, which `pnpm test:windows` ignores.
 
 **Known limits.** The branch of `pre-commit.cmd` for `vault-guard` not being
-on the PATH blocks but keeps its older, shorter line. The companion is
+on the PATH blocks but keeps its older, shorter line. Whether LF or the emoji
+lost cmd.exe its place was not separated; both are gone. The companion is
 rewritten by every `install-hook` that succeeds, and an install that is
 refused (an edited vault-guard `pre-commit` without `--force`) leaves the old
 one in place. A POSIX hook
