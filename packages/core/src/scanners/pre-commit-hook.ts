@@ -588,8 +588,15 @@ function withCrlf(text: string): string {
  * exact values are tested, and the end of the script, which every other value
  * reaches, blocks (issue 283: `if errorlevel N` is true for N or greater, so a
  * negative status, a crashed process on Windows, used to reach the success
- * branch). Five cmd rules the text depends on:
+ * branch). Six cmd rules the text depends on:
  *
+ * - cmd.exe searches the current directory, here the repository root, before
+ *   PATH, so through 1.15.5 a committed vault-guard.cmd, .bat or .exe ran in
+ *   place of the scanner (issue 316). NoDefaultCurrentDirectoryInExePath turns
+ *   that off for every command named without a path. It is set before the first
+ *   such command, inside `setlocal`, and what the hook calls inherits it: a
+ *   package manager's shim names `node` bare too. where.exe has a search of its
+ *   own that starts in the current directory, so it is given PATH alone.
  * - The file is plain ASCII with CRLF line ends. Through 1.15.4 it was UTF-8
  *   with LF line ends, and on the Windows CI runner cmd.exe lost its place in
  *   it, ran fragments of lines and never reached the scan.
@@ -605,7 +612,8 @@ function withCrlf(text: string): string {
 const NATIVE_HOOK_CMD = withCrlf(`@echo off
 REM vault-guard pre-commit (installed by @vaultcompass/vault-guard)
 setlocal EnableExtensions DisableDelayedExpansion
-where vault-guard >nul 2>&1
+set "NoDefaultCurrentDirectoryInExePath=1"
+where "$PATH:vault-guard" >nul 2>&1
 if errorlevel 1 (
   echo vault-guard: command not found ^(install: npm i -g @vaultcompass/vault-guard^)
   exit /b 1

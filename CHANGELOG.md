@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The Windows `pre-commit.cmd` companion could run a file from the repository in place of the scanner (issue 316). cmd.exe looks for a command named without a path in the current directory before PATH, and the script runs at the repository root, so a committed `vault-guard.cmd`, `vault-guard.bat` or `vault-guard.exe` ran instead of the installed scanner, and one that exits 0 let the commit through. A `where.cmd` there stood in for the check before the scan, and a `node.cmd` for the `node` that npm's own `vault-guard.cmd` shim starts. The script now sets `NoDefaultCurrentDirectoryInExePath`, which turns that search off for it and for what it calls, before it runs anything, and looks for vault-guard with `where "$PATH:vault-guard"`, which searches PATH alone. A PATH that itself names the current directory is not changed. Only clients that run `pre-commit.cmd` directly are affected: Git for Windows runs the extensionless `pre-commit` hook through sh and never runs the `.cmd` file, and no affected client is known. The POSIX scripts are unchanged. The `test (windows)` CI job runs these cases with cmd.exe against the 1.15.5 file and the new one, and now also runs the hook through npm's shim for statuses 0, 1, 2, 3 and -1073741819.
+- **Windows users whose client runs `pre-commit.cmd` must run `vault-guard install-hook` again in each repository.** Upgrading the package does not replace a `pre-commit.cmd` that is already installed. The command replaces the old file even though it reports `Hook already installed (POSIX + Windows .cmd companion)`, except when it refuses the install because the `pre-commit` beside it was edited after install: remove the edits, or pass `--force` to discard them, and run it again.
+
 ### Changed
 
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.5, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.5 commit. The conductor, dep-guard and intent-guard pins are unchanged.

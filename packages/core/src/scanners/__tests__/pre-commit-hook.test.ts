@@ -2436,6 +2436,25 @@ describe('PreCommitHook', () => {
         expect(before).toContain('set "VAULT_GUARD_STATUS="');
       });
 
+      it('turns off the current-directory search right after setlocal, before any command is looked up (issue 316)', () => {
+        const code = lines.filter(line => line !== '' && !/^\s*REM\b/i.test(line));
+
+        expect(code.slice(0, 4)).toEqual([
+          '@echo off',
+          'setlocal EnableExtensions DisableDelayedExpansion',
+          'set "NoDefaultCurrentDirectoryInExePath=1"',
+          'where "$PATH:vault-guard" >nul 2>&1',
+        ]);
+        // Set once, never cleared, and no endlocal drops it before the scan.
+        expect(code.filter(line => /NoDefaultCurrentDirectoryInExePath|endlocal/i.test(line))).toHaveLength(1);
+      });
+
+      it('names vault-guard as a command in two places: where, given PATH alone, and the scan (issue 316)', () => {
+        const commands = lines.filter(line => /vault-guard/.test(line) && !/^\s*(?:REM|echo)\b/i.test(line));
+
+        expect(commands).toEqual(['where "$PATH:vault-guard" >nul 2>&1', SCAN]);
+      });
+
       it('expands nothing and leaves no bare parenthesis inside a block, and uses no delayed expansion', () => {
         for (const line of [0, 1, 2].flatMap(blockFor)) {
           expect(line).not.toMatch(/%/);
