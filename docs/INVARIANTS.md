@@ -2209,7 +2209,28 @@ form, which must still show the defect there. That file's cmd.exe
 cases are skipped on any other platform, and its name must not hold
 `pre-commit-hook`, which `pnpm test:windows` ignores.
 
-**Known limits.** The branch of `pre-commit.cmd` for `vault-guard` not being
+**The companion runs no file from the repository root in place of a command it
+names** (issue 316). cmd.exe looks for a command named without a path in the
+current directory, there the repository root, before PATH. Through 1.15.5 a
+committed `vault-guard.cmd`, `.bat` or `.exe` ran instead of the scanner, a
+`where.cmd` instead of the check before it, and a `node.cmd` instead of the
+node that a package manager's shim names, and exit 0 from any of them let the
+commit through. The script sets `NoDefaultCurrentDirectoryInExePath` on the
+line after `setlocal`, before any command that is looked up, and what it calls
+inherits it. where.exe has a search of its own, which starts in the current
+directory, so it is given PATH alone (`where "$PATH:vault-guard"`). Enforced by
+`NATIVE_HOOK_CMD`; in `pre-commit-hook.test.ts`, `turns off the
+current-directory search right after setlocal, before any command is looked up
+(issue 316)` and `names vault-guard as a command in two places: where, given
+PATH alone, and the scan (issue 316)` (every platform); and in
+`windows-cmd-hook.test.ts`, the issue 316 cases, which plant each file at the
+root and run the current text and the published 1.15.5 bytes, which must still
+show the defect. The shim there is the text npm's cmd-shim 8.0.0 writes
+(`fixtures/npm-cmd-shim-8.0.0.json`).
+
+**Known limits.** A PATH that itself names the current directory puts it back
+in the companion's search; the hook does not edit PATH. No case runs pnpm's
+shim, whose text differs from npm's. The branch of `pre-commit.cmd` for `vault-guard` not being
 on the PATH blocks but keeps its older, shorter line. Whether LF or the emoji
 lost cmd.exe its place was not separated; both are gone. The companion is
 rewritten by every `install-hook` that succeeds, and an install that is
