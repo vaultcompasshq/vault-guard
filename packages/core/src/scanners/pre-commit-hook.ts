@@ -1,8 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
 import { createHash } from 'crypto';
 import { HookError } from '../errors';
+import { execGitSync } from '../utils/git-exec';
 import { readRegularFileNoFollow, writeFileAtomically, type NoFollowRead } from '../utils/read-no-follow';
 
 export type HookManager = 'native' | 'husky' | 'lefthook' | 'precommit';
@@ -794,7 +794,7 @@ export class PreCommitHook {
 
     let hooksPath = '';
     try {
-      hooksPath = execSync('git config --get core.hooksPath', {
+      hooksPath = execGitSync(['config', '--get', 'core.hooksPath'], {
         cwd,
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -1602,7 +1602,7 @@ export class PreCommitHook {
 
   private resolveGitDir(cwd: string): string | null {
     try {
-      const rel = execSync('git rev-parse --git-dir', {
+      const rel = execGitSync(['rev-parse', '--git-dir'], {
         cwd,
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -1621,7 +1621,7 @@ export class PreCommitHook {
    */
   private resolveWorktreeRoot(cwd: string): string | null {
     try {
-      const rel = execSync('git rev-parse --show-toplevel', {
+      const rel = execGitSync(['rev-parse', '--show-toplevel'], {
         cwd,
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'pipe'],

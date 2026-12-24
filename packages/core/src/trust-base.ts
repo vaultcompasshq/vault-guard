@@ -42,7 +42,6 @@
  *    can be told apart from a broken ref.
  */
 
-import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -52,6 +51,7 @@ import { BASELINE_FILENAME, parseBaselineText, type BaselineEntry } from './base
 import { DEFAULT_ENTROPY_THRESHOLD } from './utils/entropy';
 import { DEFAULT_FAIL_ON, isFailOnThreshold, type FailOnThreshold } from './utils/fail-on';
 import { fileSetGitEnv } from './utils/git-env';
+import { execGitSync, spawnGitSync } from './utils/git-exec';
 import { climbsOut } from './utils/dot-dot';
 
 /**
@@ -108,7 +108,7 @@ function runGit(cwd: string, args: string[]): string | null {
   try {
     // A clean git environment: a pull-request run judges a real checkout,
     // never a repository reached through GIT_DIR (design 2026-10-12, 6).
-    return execFileSync('git', [...FORCED_GIT_CONFIG, ...args], {
+    return execGitSync([...FORCED_GIT_CONFIG, ...args], {
       cwd,
       env: fileSetGitEnv(),
       encoding: 'utf-8',
@@ -819,7 +819,7 @@ function changedPathsAgainstBase(
     'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames',
     base ?? ref, 'HEAD', '--', ...basenames.map(name => `:(glob,icase)**/${name}`),
   ];
-  const r = spawnSync('git', argv, {
+  const r = spawnGitSync(argv, {
     cwd: repoRoot,
     env: fileSetGitEnv(),
     encoding: 'utf-8',
@@ -929,7 +929,7 @@ export function listHeadTreeBlobs(
   // Read as bytes and parsed record by record: a listing near the buffer
   // limit is longer than the longest string the engine can build, so the
   // whole output is never turned into one string.
-  const r = spawnSync('git', [...FORCED_GIT_CONFIG, 'ls-tree', '-r', '-z', 'HEAD'], {
+  const r = spawnGitSync([...FORCED_GIT_CONFIG, 'ls-tree', '-r', '-z', 'HEAD'], {
     cwd: repoRoot,
     env: fileSetGitEnv(),
     stdio: ['ignore', 'pipe', 'pipe'],

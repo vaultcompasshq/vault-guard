@@ -1,4 +1,3 @@
-import { spawnSync } from 'child_process';
 import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
 import ignore from 'ignore';
@@ -7,6 +6,7 @@ import { DiagnosticBus } from '../diagnostics';
 import { GitError } from '../errors';
 import { inspectWorktree, wantsWorktreeCopy, type TrackedEntry } from './content-source';
 import { fileSetGitEnv } from './git-env';
+import { spawnGitSync } from './git-exec';
 import { climbsOut } from './dot-dot';
 
 /**
@@ -777,7 +777,7 @@ function canonicalPath(p: string): string {
  */
 function runFileSetGit(cwd: string, args: string[], bus?: DiagnosticBus): string {
   const argv = ['-c', 'core.quotePath=false', ...args];
-  const r = spawnSync('git', argv, {
+  const r = spawnGitSync(argv, {
     cwd,
     env: fileSetGitEnv(),
     encoding: 'utf-8',

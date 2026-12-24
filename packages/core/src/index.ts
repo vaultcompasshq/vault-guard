@@ -39,6 +39,7 @@ export {
   type ScanClock,
 } from './utils/scan-clock';
 export * from './utils/git-env';
+export { execGitSync } from './utils/git-exec';
 export { climbsOut } from './utils/dot-dot';
 export * from './utils/read-no-follow';
 export { BlobBatchReader, batchCheckBlobs, type BlobCheck } from './utils/blob-reader';

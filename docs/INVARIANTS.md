@@ -2228,8 +2228,9 @@ root and run the current text and the published 1.15.5 bytes, which must still
 show the defect. The shim there is the text npm's cmd-shim 8.0.0 writes
 (`fixtures/npm-cmd-shim-8.0.0.json`).
 
-**Known limits.** A PATH that itself names the current directory puts it back
-in the companion's search; the hook does not edit PATH. No case runs pnpm's
+**Known limits.** A relative PATH entry (`.`, or `node_modules\.bin`) is read
+from the current directory, so it puts the repository back in the companion's
+search; the hook does not edit PATH. No case runs pnpm's
 shim, whose text differs from npm's. The branch of `pre-commit.cmd` for `vault-guard` not being
 on the PATH blocks but keeps its older, shorter line. Whether LF or the emoji
 lost cmd.exe its place was not separated; both are gone. The companion is
@@ -2245,6 +2246,45 @@ manager's install has created `.husky/_` there: git finds no hook, nothing
 is scanned and nothing is said. That is husky's design, and it is stated in
 the README; the native hook lives in the common git directory and runs in
 every worktree.
+
+
+## On Windows no child process is started by bare name with the repository as its working directory
+
+A program named without a path is looked for in the child's working directory
+before PATH: libuv, under Node's `child_process`, tries `git.com` and
+`git.exe` there, and cmd.exe tries `git.bat` and `git.cmd` as well.
+vault-guard runs git in the repository it scans, so through 1.15.5 a file of
+that name at its root could run in place of git.
+
+**The rule:** git is started only through `packages/core/src/utils/git-exec.ts`
+(`execGitSync`, `spawnGitSync`, `spawnGit`). On Windows that finds git on the
+PATH the child is given and starts it by absolute path with no shell. It skips
+an empty or relative entry, and an entry that is or resolves into the working
+directory or a repository that holds it. A repository that contains the user's
+home directory is not skipped: it is the user's own, and a per-user Git for
+Windows is installed below it. Only `git.com` and `git.exe` are looked for, as
+libuv does; a `git.cmd` cannot be started without a shell. When nothing is
+found the start fails with the ENOENT a missing git always gave, never by
+falling back to the bare name. git's argv and the text of errors stay those of
+a bare `git`. `NoDefaultCurrentDirectoryInExePath` is set in the child's
+environment, and by the CLI entry for its own process; core never changes the
+environment of a program that embeds it. Elsewhere the bare name is kept:
+there the working directory is searched only when PATH names it.
+
+**Enforced by:** `git-exec.test.ts`: the `findGitOnWindowsPath` and `how git is
+started` blocks (every platform), and `only git-exec.ts, and the editor
+extension, which starts no git, load child_process`; and
+`windows-git-cwd-search.test.ts`, which the `test (windows)` CI job runs: it
+plants each of the four files at the root of a repository and runs the built
+CLI and the exported functions that start git, with the variable unset and set, with
+no git on PATH, and with a PATH entry that leads to the repository.
+
+**Known limits.** The rule covers the packages. Repository scripts under
+`scripts/` and `bench/` start git, npm and others by name; they run in this
+repository only. The editor extension starts the program its machine-scoped
+`vaultGuard.executable` setting names, in the editor's own working directory.
+A git found on PATH is trusted, and so is what the user's git configuration
+makes git run.
 
 
 ## The hook's findings message names the recorded remedies, never a bypass flag

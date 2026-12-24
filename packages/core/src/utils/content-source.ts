@@ -1,4 +1,3 @@
-import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -13,6 +12,7 @@ import {
   isLfsPointer,
   type BinaryFamily,
 } from './binary-type';
+import { spawnGitSync } from './git-exec';
 import { applyPathAwareSeverity } from './path-severity';
 import { defaultScanClock, timeSpan, type ClockMeasure, type ScanClock } from './scan-clock';
 import { MAX_SCAN_FILE_BYTES } from './scan-file';
@@ -86,7 +86,7 @@ export function runContentGit(
   input?: string,
 ): string {
   const argv = ['-c', 'core.quotePath=false', ...args];
-  const r = spawnSync('git', argv, {
+  const r = spawnGitSync(argv, {
     cwd,
     env,
     encoding: 'utf-8',
