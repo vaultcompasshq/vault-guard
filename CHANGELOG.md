@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The text report says how to record a reviewed test value (issue 314). A provider-format rule such as `gcp-api-key` keeps its severity in a test path, so a made-up key in a redaction test blocks. When at least one such finding blocks, one line under the findings gives their count, says to first confirm the value is not a live key (and to rotate, not record, one that ever was), then gives the command (`vault-guard baseline <file> --write --include-critical`), the file it writes (`.vault-guard.baseline.json`), and that a pull-request run reads that file from the base ref only. The line is printed once per report, never for a finding outside a test path, a generic rule, a rule from `extra_patterns` or a finding that does not block. JSON, SARIF, severities and exit codes are unchanged.
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.5, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.5 commit. The conductor, dep-guard and intent-guard pins are unchanged.
 
 ## [1.15.5] - 2026-12-22

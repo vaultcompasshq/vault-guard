@@ -510,6 +510,7 @@ export class SecretScanner {
             valueBearing: false,
             ...(ep.min_entropy !== undefined ? { minEntropy: ep.min_entropy } : {}),
           });
+          this.extraPatternIds.add(ep.id);
         } catch (e) {
           this.extraPatternRejections.push({
             id: ep.id,
@@ -533,6 +534,18 @@ export class SecretScanner {
     reason: string;
     detail: string;
   }> = [];
+
+  /** Ids defined by the config's `extra_patterns`, including one that replaced a built-in. */
+  private readonly extraPatternIds = new Set<string>();
+
+  /**
+   * True for a built-in rule that keeps its severity in a test path: the
+   * vendor- and context-anchored ones (see {@link isVendorAnchoredRule}). A
+   * rule the project's config defines is never one, whatever its id.
+   */
+  isProviderFormatRule(ruleId: string): boolean {
+    return BUILTIN_PATTERNS.has(ruleId) && !this.extraPatternIds.has(ruleId) && isVendorAnchoredRule(ruleId);
+  }
 
   /** Number of built-in + extra patterns active after config (severity "off" removes rules). */
   getActivePatternCount(): number {

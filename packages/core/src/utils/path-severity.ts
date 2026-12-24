@@ -149,6 +149,15 @@ export function isTestFilePath(filePath: string): boolean {
 }
 
 /**
+ * {@link isTestFilePath} judged relative to `pathRoot`, exactly as
+ * {@link applyPathAwareSeverity} judges it: a directory above the scanned
+ * tree never makes a file a test file.
+ */
+export function isTestContextPath(filePath: string, pathRoot?: string): boolean {
+  return isTestFilePath(contextPathFor(filePath, pathRoot));
+}
+
+/**
  * Downgrade low-precision generic pattern findings to `'low'` severity when
  * they appear inside a test / fixture file.
  *
