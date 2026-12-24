@@ -2301,8 +2301,9 @@ through. No test covers drives made with `subst`, 8.3 short names or what
 Windows returns for a `\\?\` path. When `realpath` fails for the working
 directory it is compared as written, and an entry that resolves to another
 spelling of it is then not recognised. A git on a drive whose driver gives no
-real path is not found. If the home directory variable points
-inside the scanned repository, that repository is taken as the user's own.
+real path is not found. If the home directory variable
+(`USERPROFILE` on Windows) points inside the scanned repository, that
+repository is taken as the user's own.
 A git found on PATH is trusted, and so is what the user's git configuration
 makes git run.
 
