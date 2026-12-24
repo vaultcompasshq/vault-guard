@@ -34,6 +34,8 @@ import {
   contentRunCounts,
   demotionText,
   formGroups,
+  isTestContextPath,
+  BASELINE_FILENAME,
   type MatchGroup,
   type BinaryFamily,
   type BudgetUntrusted,
@@ -532,6 +534,8 @@ export interface ScanOptions {
   plainFileSet?: PlainFileSetInfo;
   /** Filled with every file actually opened and scanned, for the run's counts. */
   scannedFiles?: Set<string>;
+  /** Filled with every file that has a finding and sits in a test path, judged against the scan's own root. */
+  testPathFiles?: Set<string>;
   /**
    * The tracked-content reader for a `--staged` run, built from the staged
    * listing so the blobs are read by the object ids that listing named. Built
@@ -692,6 +696,7 @@ async function scanOneFile(
   if (outcome.untrusted) recordBudgetExceeded(display, outcome.untrusted, options, exclude);
   if (outcome.retimed && options.skips) options.skips.retimed = (options.skips.retimed ?? 0) + 1;
   if (outcome.matches.length === 0) return null;
+  if (options.testPathFiles && isTestContextPath(file, pathRoot)) options.testPathFiles.add(file);
   return {
     file,
     matches: outcome.matches,
@@ -1315,12 +1320,16 @@ export function scanFiles(
  * makes: only there does the closing line speak of a commit. A plain scan
  * of a directory or a file involves no commit, so it says the scan failed
  * (audit 2026-12-09, item 4a).
+ *
+ * `testPathProviderKeys` is how many blocking provider-format findings sit in
+ * test paths; above zero, {@link reviewedTestValueHint} is printed once.
  */
 export function displayScanResults(
   results: ScanResult[],
   blocking?: number,
   base: string = process.cwd(),
   staged = false,
+  testPathProviderKeys = 0,
 ): void {
   if (results.length === 0) {
     console.log(chalk.green.bold('✅ SUCCESS:'), chalk.white('No secrets found\n'));
@@ -1389,7 +1398,8 @@ export function displayScanResults(
   if (counts.match_groups > 0) {
     console.log(chalk.gray(`Grouped findings show their first ${GROUP_LISTED} lines; --format json lists every match.`));
   }
-  if (counts.demoted_matches > 0 || counts.match_groups > 0) console.log('');
+  if (testPathProviderKeys > 0) console.log(chalk.gray(reviewedTestValueHint(testPathProviderKeys)));
+  if (counts.demoted_matches > 0 || counts.match_groups > 0 || testPathProviderKeys > 0) console.log('');
   if (willBlock) {
     console.log(
       chalk.red.bold('❌ BLOCKED:'),
@@ -1400,6 +1410,21 @@ export function displayScanResults(
       ),
     );
   }
+}
+
+/**
+ * How to record a reviewed test value (issue 314). Fixed text and a count:
+ * `<file>` is literal, so no path from the repository lands in a command a
+ * reader copies. It names the baseline and not the inline directive, because a
+ * directive a pull request adds is honoured on that pull request's own run and
+ * a baseline it adds is not.
+ */
+function reviewedTestValueHint(count: number): string {
+  return (
+    `${count} blocking provider-key finding(s) in test paths. To record a reviewed test value, stage its file and run ` +
+    'vault-guard baseline <file> --write --include-critical at the repository root: it accepts every blocking ' +
+    `finding in that file into ${BASELINE_FILENAME}. A pull-request run reads that file from the base ref only.`
+  );
 }
 
 /** One finding's line: `<icon> <path>:<line>:<col>  <severity>  <rule>  <masked>[copy label]`. */

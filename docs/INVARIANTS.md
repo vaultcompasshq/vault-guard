@@ -2282,3 +2282,33 @@ is still vault-guard's after the exit-1 text changed`;
 
 **Known limits.** A hook written by 1.15.0 or earlier keeps its old text
 until it is removed and installed again, as for the 1.15.0 change above.
+
+## A provider key that blocks in a test path comes with the baseline command, in text only
+
+A built-in rule outside `LOW_PRECISION_PATH_DOWNGRADE_IDS` keeps its severity
+in a test path, so a made-up key in a test blocks (issue 314).
+
+**The rule:** when at least one such finding blocks, the text report prints
+one line, once, with the number of them, the command that records a reviewed
+value (`vault-guard baseline <file> --write --include-critical`) and the file
+it writes. The text is fixed: `<file>` is literal and nothing from the
+repository is in it. It is not printed for a finding outside a test path
+(judged against the scan root), a rule in that list, a rule from
+`extra_patterns` whatever its id, or a finding the command would not accept
+because only `--fail-on`, not the config, makes it block. It names the
+baseline and not the inline directive because a directive a pull request adds
+is honoured on its own run, and a baseline it adds is not. No JSON or SARIF
+field carries it, and no severity or exit code depends on it.
+
+**Enforced by:** `reviewedTestValueHint` and `displayScanResults` in
+`packages/cli/src/utils/scan-utils.ts`; `testPathProviderKeys` in
+`scanCommand`; `isProviderFormatRule` in
+`packages/core/src/scanners/secret-scanner.ts`; `isTestContextPath` in
+`packages/core/src/utils/path-severity.ts`; `messages-audit.test.ts`, the
+block `a blocking provider-key finding in a test path says how to record a
+reviewed test value`, which runs the command as printed and scans again.
+
+**Known limits.** The command accepts every blocking finding in the file, not
+one value, and the line says so. "Test path" is the path rule alone: a Rust
+`#[cfg(test)]` block in a source file does not count. The MCP server and the
+editor extension do not print the line.

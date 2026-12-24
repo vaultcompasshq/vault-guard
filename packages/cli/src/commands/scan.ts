@@ -24,6 +24,7 @@ import {
   resolveFailOn,
   countBlockingMatches,
   FAIL_ON_VALUES,
+  meetsFailThreshold,
   loadTrustedControls,
   TrustBaseError,
   repositoryLabel,
@@ -468,6 +469,8 @@ export async function scanCommand(
   // Every file actually opened, so the tracked counts are of files SCANNED,
   // not merely listed.
   const scannedFiles = new Set<string>();
+  // Files with a finding that sit in a test path, for the reviewed-value hint.
+  const testPathFiles = new Set<string>();
   // Where content was read from (design 2026-10-12, section 2).
   const contentReport = newContentReport();
   let stagedContent: GitContentSource | undefined;
@@ -539,6 +542,7 @@ export async function scanCommand(
         pathRoot: outputBase,
         inlineSuppressed,
         placeholderSkips,
+        testPathFiles,
         content: contentReport,
         ...(stagedContent ? { contentSource: stagedContent } : {}),
       });
@@ -561,6 +565,7 @@ export async function scanCommand(
         inlineSuppressed,
         placeholderSkips,
         scannedFiles,
+        testPathFiles,
         content: contentReport,
         ...(controls
           ? {
@@ -929,6 +934,23 @@ export async function scanCommand(
       return blocking === 0 ? 0 : 1;
     }
 
+    // Blocking provider-format findings in test paths: these keep their
+    // severity there, so the text report says how a reviewed value is recorded
+    // (issue 314). `baseline` takes no --fail-on and reads the config's
+    // threshold, so a finding only the flag makes blocking is not counted: the
+    // command the hint names would not accept it.
+    const configFailOn = resolveFailOn(undefined, config.fail_on);
+    const testPathProviderKeys = results
+      .filter(r => testPathFiles.has(r.file))
+      .flatMap(r => r.matches)
+      .filter(
+        m =>
+          scanner.isProviderFormatRule(m.type) &&
+          meetsFailThreshold(m.severity, failOn) &&
+          configFailOn.ok &&
+          meetsFailThreshold(m.severity, configFailOn.threshold),
+      ).length;
+
     // Text mode: print one-line diagnostic summary when any non-fatal issues
     // occurred. On an incomplete run it follows the INCOMPLETE block instead.
     const warningSummary = (): void => {
@@ -1130,7 +1152,7 @@ export async function scanCommand(
         // "here is what I found" and "here is what I never looked at".
         if (results.length > 0) {
           console.error('');
-          displayScanResults(results, blocking, displayRoot, staged);
+          displayScanResults(results, blocking, displayRoot, staged, testPathProviderKeys);
         }
       });
       // Everything else this run had to say on stderr follows the block.
@@ -1144,7 +1166,7 @@ export async function scanCommand(
       return 0;
     }
 
-    displayScanResults(results, blocking, displayRoot, staged);
+    displayScanResults(results, blocking, displayRoot, staged, testPathProviderKeys);
 
     if (blocking === 0) {
       // Findings exist but all sit below the gate. Say so explicitly -- a silent
