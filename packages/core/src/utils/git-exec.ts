@@ -41,8 +41,8 @@ export interface GitLookup {
   /** Whether a regular file is there, links followed. False for a broken link or a link to a directory. */
   isFile(file: string): boolean;
   exists(file: string): boolean;
-  /** Symlinks and short names resolved; the input when that is not possible. */
-  realpath(dir: string): string;
+  /** Symlinks and short names resolved; undefined when that is not possible. */
+  realpath(file: string): string | undefined;
 }
 
 /** PATH split the way libuv splits it: an entry may be quoted, and may then hold a `;`. */
@@ -79,7 +79,7 @@ function isInside(dir: string, target: string): boolean {
  * skipped, and so is a repository below home.
  */
 function repositoryDirs(lookup: GitLookup): string[] {
-  const start = lookup.realpath(lookup.cwd);
+  const start = lookup.realpath(lookup.cwd) ?? lookup.cwd;
   const dirs = [start];
   for (let dir = start; ; ) {
     if (lookup.exists(win.join(dir, '.git'))) dirs.push(dir);
@@ -88,7 +88,7 @@ function repositoryDirs(lookup: GitLookup): string[] {
     dir = up;
   }
   if (lookup.home === '') return dirs;
-  const home = lookup.realpath(lookup.home);
+  const home = lookup.realpath(lookup.home) ?? lookup.home;
   return dirs.filter(dir => !isInside(dir, home));
 }
 
@@ -96,9 +96,13 @@ function repositoryDirs(lookup: GitLookup): string[] {
  * Absolute path of the git a bare `git` would find on PATH, or undefined.
  *
  * Empty and relative entries are skipped, and so is an entry inside the
- * repository. Only `git.com` and `git.exe` are looked for, in that order, as
- * libuv does whatever PATHEXT says: a `git.cmd` cannot be started without a
- * shell, and taking one would hide the `git.exe` in a later entry.
+ * repository. So is a file that is a link into the repository, and one whose
+ * real path cannot be read, since where it leads is then unknown. The path
+ * returned is the one found on PATH, not the one it resolves to.
+ *
+ * Only `git.com` and `git.exe` are looked for, in that order, as libuv does
+ * whatever PATHEXT says: a `git.cmd` cannot be started without a shell, and
+ * taking one would hide the `git.exe` in a later entry.
  */
 export function findGitOnWindowsPath(lookup: GitLookup): string | undefined {
   let repository: string[] | undefined;
@@ -106,21 +110,24 @@ export function findGitOnWindowsPath(lookup: GitLookup): string | undefined {
     if (!win.isAbsolute(entry)) continue;
     // `\tools` is absolute but names no drive; it is on the working directory's.
     const dir = win.resolve(lookup.cwd, entry);
-    const file = [win.join(dir, 'git.com'), win.join(dir, 'git.exe')].find(f => lookup.isFile(f));
-    if (file === undefined) continue;
-    repository ??= repositoryDirs(lookup);
-    const real = lookup.realpath(dir);
-    if (repository.some(r => isInside(r, dir) || isInside(r, real))) continue;
-    return file;
+    for (const file of [win.join(dir, 'git.com'), win.join(dir, 'git.exe')]) {
+      if (!lookup.isFile(file)) continue;
+      const realFile = lookup.realpath(file);
+      if (realFile === undefined) continue;
+      const places = [dir, lookup.realpath(dir) ?? dir, realFile];
+      repository ??= repositoryDirs(lookup);
+      if (repository.some(r => places.some(p => isInside(r, p)))) continue;
+      return file;
+    }
   }
   return undefined;
 }
 
-function realpathOrInput(dir: string): string {
+function realpath(file: string): string | undefined {
   try {
-    return fs.realpathSync.native(dir);
+    return fs.realpathSync.native(file);
   } catch {
-    return dir;
+    return undefined;
   }
 }
 
@@ -156,7 +163,7 @@ function windowsGit(cwd: string, env: NodeJS.ProcessEnv): string {
         }
       },
       exists: f => fs.existsSync(f),
-      realpath: realpathOrInput,
+      realpath,
     });
     // Nothing can exist below a file, so this fails with ENOENT, as a bare
     // `git` that is nowhere does. The bare name would search `cwd` again.

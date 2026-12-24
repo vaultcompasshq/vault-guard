@@ -813,7 +813,7 @@ tracked file with an accepted marker-only finding and refuses, writing
 nothing, if the cap is reached. Files this release writes carry
 `"file_digest_format": "vg-fd-v2"` at the top level.
 
-**Baselines written before vg-fp-v3 or vg-fd-v2.** Throughout 1.15.x an
+**Baselines written before vg-fp-v3 or vg-fd-v2.** Throughout 1.16.x an
 entry in an old form still suppresses its finding (same count and severity
 rules): a content key in the `vg-fp-v2` form, or a marker-only entry whose
 `file_digest` is the plain SHA-256 of the file. The run says so: a `Baseline
@@ -824,7 +824,7 @@ review; the writer reports the old entries as converted and writes neither
 old form. Regenerate only once every runner that reads the file (CI, hooks,
 laptops, an umbrella's pinned gate) is on a release that reads the new forms:
 an older scanner does not match them, so every regenerated entry would block
-there. Both old forms are dropped no earlier than 1.16.0. A
+there. Both old forms are dropped no earlier than 1.17.0. A
 scoped `baseline --write <path>` refuses, writing nothing, while the file is
 not marked with both formats and holds entries outside that path which could
 be in an old form; run a full write first. Under `--trust-base` the baseline

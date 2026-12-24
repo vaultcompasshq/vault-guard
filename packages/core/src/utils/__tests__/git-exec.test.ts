@@ -15,13 +15,21 @@ import { execGitSync, findGitOnWindowsPath, spawnGit, spawnGitSync, type GitLook
  * are left to the real `realpath`, and a case here would only test the fake.
  * The same holds for the `\\?\` cases below: they show that the resolved path
  * is the one compared, not that Windows resolves it that way.
+ *
+ * The `on Windows, with real files` block below uses a real disk. The lookup
+ * spells paths with backslashes, which only Windows reads, so elsewhere
+ * `fs.statSync` and `fs.realpathSync.native` are wrapped to turn them into
+ * slashes. On Windows neither is wrapped: the `test (windows)` CI job runs the
+ * same cases against the real functions, except that one case makes the
+ * realpath of one file fail, there as everywhere. They have not yet been run
+ * on Windows.
  */
 describe('findGitOnWindowsPath', () => {
   const GIT = 'C:\\Program Files\\Git\\cmd\\git.exe';
   const GIT_DIR = 'C:\\Program Files\\Git\\cmd';
   const REPO = 'C:\\work\\repo';
 
-  /** `files` exist (matched without case, as on Windows); `links` maps a directory to its real path. */
+  /** `files` exist (matched without case, as on Windows); `links` maps a path to its real path. */
   function find(
     pathValue: string,
     files: string[],
@@ -80,6 +88,51 @@ describe('findGitOnWindowsPath', () => {
     const files = [GIT, 'C:\\link\\git.exe'];
     expect(find(`C:\\link;${GIT_DIR}`, files, { links: { 'C:\\link': `${REPO}\\tools` } })).toBe(GIT);
     expect(find(`C:\\link;${GIT_DIR}`, files)).toBe('C:\\link\\git.exe');
+  });
+
+  it.each([
+    ['the working directory', `${REPO}\\git.exe`, REPO],
+    ['a directory inside it', `${REPO}\\tools\\payload.bin`, REPO],
+    ['the repository around the working directory', `${REPO}\\tools\\git.exe`, `${REPO}\\packages\\a`],
+    ['the repository, in another case', 'c:\\WORK\\Repo\\Tools\\GIT.EXE', REPO],
+  ])('skips a git.exe that is a link into %s', (_name, real, cwd) => {
+    const over = { cwd, links: { 'C:\\bin\\git.exe': real } };
+    const files = [GIT, 'C:\\bin\\git.exe'];
+    expect(find(`C:\\bin;${GIT_DIR}`, files, over)).toBe(GIT);
+    expect(find('C:\\bin', files, over)).toBeUndefined();
+  });
+
+  it('takes a git.exe that is a link to a file outside the repository, by the path found on PATH', () => {
+    const links = { 'C:\\bin\\git.exe': 'D:\\store\\git-2.exe' };
+    expect(find(`C:\\bin;${GIT_DIR}`, [GIT, 'C:\\bin\\git.exe'], { links })).toBe('C:\\bin\\git.exe');
+  });
+
+  it('goes on to the git.exe beside a git.com that is a link into the repository', () => {
+    const links = { [`${GIT_DIR}\\git.com`]: `${REPO}\\git.com` };
+    expect(find(GIT_DIR, [GIT, `${GIT_DIR}\\git.com`], { links })).toBe(GIT);
+  });
+
+  it('takes a link into the user\'s own tree when git runs there, and skips one into a repository below it', () => {
+    const files = [GIT, 'C:\\Users\\me\\.git', 'C:\\Users\\me\\src\\cloned\\.git', 'C:\\bin\\git.exe'];
+    const value = `C:\\bin;${GIT_DIR}`;
+    const own = { 'C:\\bin\\git.exe': 'C:\\Users\\me\\tools\\git.exe' };
+    expect(find(value, files, { cwd: 'C:\\Users\\me', links: own })).toBe('C:\\bin\\git.exe');
+    const cwd = 'C:\\Users\\me\\src\\cloned';
+    expect(find(value, files, { cwd, links: own })).toBe('C:\\bin\\git.exe');
+    expect(find(value, files, { cwd, links: { 'C:\\bin\\git.exe': `${cwd}\\git.exe` } })).toBe(GIT);
+  });
+
+  it('skips a git.exe whose real path cannot be read', () => {
+    const files = [GIT, 'C:\\bin\\git.exe'];
+    const realpath = (p: string): string | undefined => (p === 'C:\\bin\\git.exe' ? undefined : p);
+    expect(find(`C:\\bin;${GIT_DIR}`, files, { realpath })).toBe(GIT);
+    expect(find('C:\\bin', files, { realpath })).toBeUndefined();
+  });
+
+  it('compares a directory as written when its real path cannot be read', () => {
+    const realpath = (p: string): string | undefined => (/git\.exe$/.test(p) ? p : undefined);
+    const files = [GIT, `${REPO}\\tools\\git.exe`];
+    expect(find(`${REPO}\\tools;${GIT_DIR}`, files, { realpath })).toBe(GIT);
   });
 
   it('skips the whole repository when git runs in a subdirectory, and an outer repository too', () => {
@@ -212,6 +265,7 @@ describe('how git is started', () => {
     const NOT_FOUND = path.join(process.execPath, 'git');
     let base: string;
     let stat: jest.SpyInstance;
+    let native: (f: string) => string;
 
     /** A directory under `base` that holds a git.exe, unless told otherwise. */
     function dir(name: string, withGit = true): string {
@@ -232,11 +286,17 @@ describe('how git is started', () => {
       Object.defineProperty(process, 'platform', { value: 'win32' });
       // A directory of its own for each case: found paths are kept for the process.
       base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'vg-git-exec-')));
-      // The lookup spells paths with backslashes, which only Windows reads.
       const realStat = fs.statSync;
-      stat = jest
-        .spyOn(fs, 'statSync')
-        .mockImplementation(((f: string) => realStat(f.split('\\').join('/'))) as never);
+      const realNative = fs.realpathSync.native;
+      native = realNative;
+      // A plain spy calls the real function; the cache case counts the calls.
+      stat = jest.spyOn(fs, 'statSync');
+      // `realPlatform`, not `process.platform`, which says win32 by now.
+      if (realPlatform === 'win32') return;
+      const slashes = (f: string): string => f.split('\\').join('/');
+      stat.mockImplementation(((f: string) => realStat(slashes(f))) as never);
+      native = f => realNative(slashes(f));
+      jest.spyOn(fs.realpathSync, 'native').mockImplementation(native as never);
     });
 
     afterEach(() => {
@@ -260,6 +320,25 @@ describe('how git is started', () => {
       const linked = dir('linked', false);
       fs.symlinkSync(path.join(dir('good'), 'git.exe'), path.join(linked, 'git.exe'), 'file');
       expect(started({ PATH: linked }, dir('work', false))).toBe(path.join(linked, 'git.exe'));
+    });
+
+    it('a git.exe that is a link to a file in the working directory is passed over', () => {
+      const work = dir('work');
+      const good = dir('good');
+      const linked = dir('linked', false);
+      fs.symlinkSync(path.join(work, 'git.exe'), path.join(linked, 'git.exe'), 'file');
+      expect(started({ PATH: `${linked};${good}` }, work)).toBe(path.join(good, 'git.exe'));
+      expect(started({ PATH: linked }, work)).toBe(NOT_FOUND);
+    });
+
+    it('a git.exe whose real path cannot be read is passed over', () => {
+      const work = dir('work', false);
+      const [bad, good] = [dir('bad'), dir('good')];
+      jest.spyOn(fs.realpathSync, 'native').mockImplementation(((f: string) => {
+        if (/bad[\\/]git\.exe$/.test(f)) throw new Error('EIO');
+        return native(f);
+      }) as never);
+      expect(started({ PATH: `${bad};${good}` }, work)).toBe(path.join(good, 'git.exe'));
     });
 
     it('reads PATH under any spelling, the first in sort order, and the process PATH when there is none', () => {

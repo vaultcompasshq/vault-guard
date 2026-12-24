@@ -29,7 +29,7 @@ export const BASELINE_FILENAME = '.vault-guard.baseline.json';
  * diagnostic.
  */
 export const BASELINE_OUTDATED_DETAIL =
-  'Entries in that format are honoured throughout 1.15.x and dropped no earlier than 1.16.0. ' +
+  'Entries in that format are honoured throughout 1.16.x and dropped no earlier than 1.17.0. ' +
   'Regenerate the file with ' +
   '"vault-guard baseline --write" from the repository root and commit it through review.';
 
@@ -52,8 +52,8 @@ function isBaselineSeverity(v: unknown): v is BaselineSeverity {
  *
  * For a value-bearing rule `fingerprint` is the content fingerprint
  * (`vg-fp-v3`; an entry an older release wrote holds the `vg-fp-v2` form,
- * which the reader still accepts throughout 1.15.x, dropped no earlier than
- * 1.16.0, see
+ * which the reader still accepts throughout 1.16.x, dropped no earlier than
+ * 1.17.0, see
  * {@link applyBaseline}). For a header-only rule it is the positional fingerprint taken
  * relative to the content root, and `file_digest` (`vg-fd-v2`, a scrypt digest
  * of the file's raw bytes; an entry an older release wrote holds their plain
@@ -351,7 +351,7 @@ export function fileDigest(
  *    higher than the severity the entry recorded, and never when that severity
  *    was missing or unknown.
  *
- * Compatibility, throughout 1.15.x and dropped no earlier than 1.16.0: a
+ * Compatibility, throughout 1.16.x and dropped no earlier than 1.17.0: a
  * value-bearing match that no
  * `vg-fp-v3` entry suppresses is looked up again by the `vg-fp-v2` key an
  * older release would have written for it, computed here in-process and
@@ -448,7 +448,7 @@ export function applyBaseline(
       );
       if (!slot && valueBearing) {
         // Compatibility with a baseline written before vg-fp-v3 (throughout
-        // 1.15.x, dropped no earlier than 1.16.0).
+        // 1.16.x, dropped no earlier than 1.17.0).
         slot = slotFor(legacyContentFingerprintForMatch(ctx.contentRoot, r.file, m));
         if (slot) legacySuppressed++;
       }

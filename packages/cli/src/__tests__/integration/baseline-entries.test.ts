@@ -313,7 +313,7 @@ describe('baseline entries', () => {
       expect(after.run.baseline_suppressed ?? 0).toBe(0);
     });
   });
-  describe('a baseline written before vg-fp-v3 still matches throughout 1.15.x', () => {
+  describe('a baseline written before vg-fp-v3 still matches throughout 1.16.x', () => {
     const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex');
     // The key 1.13.x wrote for KEY_A in src/a.ts: sha256 of tag, path, rule and sha256(value).
     const v2Key = (): string => sha(`vg-fp-v2\0src/a.ts\0anthropic\0${sha(KEY_A)}`);
@@ -425,7 +425,7 @@ describe('baseline entries', () => {
    * file by `file_digest`. That was a plain SHA-256 of the file, which for a
    * one-line env file lets the value be guessed at hash speed from a committed
    * baseline. It is vg-fd-v2 now (scrypt), the old form is honoured, like a
-   * vg-fp-v2 key, throughout 1.15.x and dropped no earlier than 1.16.0, and
+   * vg-fp-v2 key, throughout 1.16.x and dropped no earlier than 1.17.0, and
    * is never written.
    */
   describe('a header-only entry binds the file with a slow digest (vg-fd-v2)', () => {

@@ -720,8 +720,8 @@ export async function scanCommand(
     // header-only entries are derived there, against the same cap.
     if (contentKeys.capExceeded) diagnostics.push(contentKeyCapDiagnostic(contentKeys));
     // A baseline written before vg-fp-v3 (content keys) or vg-fd-v2 (file
-    // digests) still matches throughout 1.15.x, and the old forms are dropped
-    // no earlier than 1.16.0; the run says so on every
+    // digests) still matches throughout 1.16.x, and the old forms are dropped
+    // no earlier than 1.17.0; the run says so on every
     // surface, with the command that regenerates it.
     const legacyContentKeys = baselineLegacySuppressed - baselineLegacyFileDigests;
     const legacyFormat =

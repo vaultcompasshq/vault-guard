@@ -1999,7 +1999,7 @@ and deduplicate matches; no output carries it. The raw matched text rides
 on the match under a symbol, inside a holder that JSON and `util.inspect`
 do not show. The `vg-fp-v2` form is computed only by the baseline reader
 and the baseline writer's report, in-process, for compatibility throughout
-1.15.x (dropped no earlier than 1.16.0), and is never written. Each run (`ContentKeyRun`) owns its
+1.16.x (dropped no earlier than 1.17.0), and is never written. Each run (`ContentKeyRun`) owns its
 memo and derives at most `CONTENT_KEY_DERIVATION_CAP` keys; a finding past
 it publishes no content key at all (only the positional one), never a
 faster form, and the run raises `fingerprint.cap_exceeded`.
@@ -2084,7 +2084,7 @@ counts the files (`ctx.file_digests`); the writer writes nothing and exits
 2.
 
 Compatibility is the `vg-fp-v2` treatment, for the same window (throughout
-1.15.x, dropped no earlier than 1.16.0):
+1.16.x, dropped no earlier than 1.17.0):
 an entry holding the plain SHA-256 still suppresses its finding under the
 same count and severity rules, the plain digest is computed in-process only
 to compare, and the run raises `baseline.outdated` (its `legacy_format`
@@ -2260,7 +2260,10 @@ that name at its root could run in place of git.
 (`execGitSync`, `spawnGitSync`, `spawnGit`). On Windows that finds git on the
 PATH the child is given and starts it by absolute path with no shell. It skips
 an empty or relative entry, and an entry that is or resolves into the working
-directory or a repository that holds it. A repository that contains the user's
+directory or a repository that holds it. The git found in an entry is resolved
+too, and is passed over when it is a link that lands there or when its real
+path cannot be read; the path started is the one found on PATH, not the one it
+resolves to. A repository that contains the user's
 home directory is not skipped: it is the user's own, and a per-user Git for
 Windows is installed below it. The same holds for the working directory, with
 or without a `.git`: when git runs in the home directory, or in one that
@@ -2292,11 +2295,13 @@ repository only. The editor extension starts the program its machine-scoped
 `vaultGuard.executable` setting names, by that name, but in its own install
 directory (`context.extensionPath`) and with
 `NoDefaultCurrentDirectoryInExePath` set for it; no test covers that start.
-Whether an entry leads into the repository is decided on the path `realpath`
-gives. The unit tests fake `realpath`, so drives made with `subst`, 8.3 short
-names and what Windows returns for a `\\?\` path are not tested. When
-`realpath` fails the path is compared as written, and a `\\?\` spelling of the
-repository is then not recognised. If the home directory variable points
+Whether an entry, or the git in it, leads into the repository is decided on the
+path `realpath` gives, which is where a chain of links ends, not what it passes
+through. No test covers drives made with `subst`, 8.3 short names or what
+Windows returns for a `\\?\` path. When `realpath` fails for the working
+directory it is compared as written, and an entry that resolves to another
+spelling of it is then not recognised. A git on a drive whose driver gives no
+real path is not found. If the home directory variable points
 inside the scanned repository, that repository is taken as the user's own.
 A git found on PATH is trusted, and so is what the user's git configuration
 makes git run.
