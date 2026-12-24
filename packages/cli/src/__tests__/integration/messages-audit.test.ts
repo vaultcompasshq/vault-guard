@@ -144,7 +144,8 @@ describe('a blocking provider-key finding in a test path says how to record a re
   const line = (value: string): string => `const k = ${JSON.stringify(value)};\n`;
 
   const hint = (n: number): string =>
-    `${n} blocking provider-key finding(s) in test paths. To record a reviewed test value, stage its file and run ` +
+    `${n} blocking provider-key finding(s) in test paths. First confirm the value is not a live key; if it ever ` +
+    'was one, rotate it instead of recording it. To record a reviewed test value, stage its file and run ' +
     'vault-guard baseline <file> --write --include-critical at the repository root: it accepts every blocking ' +
     'finding in that file into .vault-guard.baseline.json. A pull-request run reads that file from the base ref only.';
   const HINT_WORDS = 'reviewed test value';
@@ -177,6 +178,17 @@ describe('a blocking provider-key finding in a test path says how to record a re
     const lines = r.log.split('\n');
     expect(lines.filter(l => l.includes(HINT_WORDS))).toEqual([hint(3)]);
     expect(lines.indexOf(hint(3))).toBeLessThan(lines.findIndex(l => l.includes('BLOCKED: Scan failed')));
+  });
+
+  it('says to check the value, and to rotate a key that was ever live, before it names the command', async () => {
+    write(dir, 'tests/redact.ts', line(GCP_KEY));
+
+    const r = await capture(() => scanCommand('.', 'text'));
+
+    const printed = r.log.split('\n').find(l => l.includes(HINT_WORDS)) ?? '';
+    const check = 'First confirm the value is not a live key; if it ever was one, rotate it instead of recording it.';
+    expect(printed).toContain(check);
+    expect(printed.indexOf(check)).toBeLessThan(printed.indexOf('vault-guard baseline <file>'));
   });
 
   it('prints it on a --staged run and on a --trust-base run', async () => {

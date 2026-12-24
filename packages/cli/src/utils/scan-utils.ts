@@ -1421,7 +1421,8 @@ export function displayScanResults(
  */
 function reviewedTestValueHint(count: number): string {
   return (
-    `${count} blocking provider-key finding(s) in test paths. To record a reviewed test value, stage its file and run ` +
+    `${count} blocking provider-key finding(s) in test paths. First confirm the value is not a live key; if it ever ` +
+    'was one, rotate it instead of recording it. To record a reviewed test value, stage its file and run ' +
     'vault-guard baseline <file> --write --include-critical at the repository root: it accepts every blocking ' +
     `finding in that file into ${BASELINE_FILENAME}. A pull-request run reads that file from the base ref only.`
   );

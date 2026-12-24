@@ -2291,7 +2291,8 @@ in a test path, so a made-up key in a test blocks (issue 314).
 **The rule:** when at least one such finding blocks, the text report prints
 one line, once, with the number of them, the command that records a reviewed
 value (`vault-guard baseline <file> --write --include-critical`) and the file
-it writes. The text is fixed: `<file>` is literal and nothing from the
+it writes. Before the command it says to confirm the value is not a live key,
+and to rotate one that ever was instead of recording it. The text is fixed: `<file>` is literal and nothing from the
 repository is in it. It is not printed for a finding outside a test path
 (judged against the scan root), a rule in that list, a rule from
 `extra_patterns` whatever its id, or a finding the command would not accept
