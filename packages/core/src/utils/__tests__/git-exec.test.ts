@@ -1,12 +1,20 @@
 import childProcess from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 import { execGitSync, findGitOnWindowsPath, spawnGit, spawnGitSync, type GitLookup } from '../git-exec';
 
 /**
  * How git is found on Windows, against a fake disk, so it runs on every
- * platform. `windows-git-cwd-search.test.ts` runs the real thing there.
+ * platform. `windows-git-cwd-search.test.ts` is written to run the real thing
+ * there.
+ *
+ * `realpath` is faked here, so nothing in this file shows what Windows answers
+ * for a drive made with `subst` or for an 8.3 short name (`C:\PROGRA~1`): both
+ * are left to the real `realpath`, and a case here would only test the fake.
+ * The same holds for the `\\?\` cases below: they show that the resolved path
+ * is the one compared, not that Windows resolves it that way.
  */
 describe('findGitOnWindowsPath', () => {
   const GIT = 'C:\\Program Files\\Git\\cmd\\git.exe';
@@ -96,6 +104,44 @@ describe('findGitOnWindowsPath', () => {
     ).toBe(`${perUser}\\git.exe`);
   });
 
+  it('takes an absolute entry inside the working directory when that is the home directory or contains it', () => {
+    const tools = 'C:\\Users\\me\\tools';
+    const files = ['C:\\Users\\me\\git.exe', `${tools}\\git.exe`];
+    // No .git here: only the working directory itself could rule the entry out.
+    expect(find('C:\\Users\\me', files, { cwd: 'C:\\Users\\me' })).toBe('C:\\Users\\me\\git.exe');
+    expect(find(tools, files, { cwd: 'C:\\Users' })).toBe(`${tools}\\git.exe`);
+    // A relative entry is skipped there as anywhere.
+    expect(find('.;tools;', files, { cwd: 'C:\\Users\\me' })).toBeUndefined();
+    // A directory below home does not contain it, so it is skipped.
+    expect(find(tools, files, { cwd: tools })).toBeUndefined();
+  });
+
+  it('takes a UNC entry, and skips one inside a repository on that share', () => {
+    const share = '\\\\server\\share';
+    const files = [`${share}\\git\\git.exe`, `${share}\\repo\\.git`, `${share}\\repo\\tools\\git.exe`];
+    expect(find(`${share}\\git`, files)).toBe(`${share}\\git\\git.exe`);
+    const cwd = `${share}\\repo\\packages\\a`;
+    expect(find(`\\\\SERVER\\Share\\repo\\tools;${share}\\git`, files, { cwd })).toBe(`${share}\\git\\git.exe`);
+    expect(find(`${share}\\repo\\tools`, files, { cwd })).toBeUndefined();
+  });
+
+  it.each([
+    ['a drive', '\\\\?\\C:\\git', '\\\\?\\C:\\work\\repo\\tools', `${REPO}\\tools`, REPO],
+    [
+      'a share',
+      '\\\\?\\UNC\\server\\share\\git',
+      '\\\\?\\UNC\\server\\share\\repo\\tools',
+      '\\\\server\\share\\repo\\tools',
+      '\\\\server\\share\\repo',
+    ],
+  ])('takes a \\\\?\\ entry on %s, and skips one that resolves into the repository', (_n, outside, inside, real, cwd) => {
+    const files = [`${outside}\\git.exe`, `${inside}\\git.exe`];
+    const over = { cwd, links: { [inside]: real } };
+    expect(find(outside, files, over)).toBe(`${outside}\\git.exe`);
+    expect(find(`${inside};${outside}`, files, over)).toBe(`${outside}\\git.exe`);
+    expect(find(inside, files, over)).toBeUndefined();
+  });
+
   it('reads a quoted entry, which may hold a semicolon', () => {
     expect(find(`"${GIT_DIR}"`, [GIT])).toBe(GIT);
     expect(find('"C:\\a;b";D:\\x', ['C:\\a;b\\git.exe'])).toBe('C:\\a;b\\git.exe');
@@ -160,6 +206,97 @@ describe('how git is started', () => {
     Object.defineProperty(process, 'platform', { value: 'linux' });
     expect(start).toThrow();
     expect(calls).toEqual([{ file: 'git', options: { cwd: '/repo', env: { PATH: '.' } } }]);
+  });
+
+  describe('on Windows, with real files', () => {
+    const NOT_FOUND = path.join(process.execPath, 'git');
+    let base: string;
+    let stat: jest.SpyInstance;
+
+    /** A directory under `base` that holds a git.exe, unless told otherwise. */
+    function dir(name: string, withGit = true): string {
+      const d = path.join(base, name);
+      fs.mkdirSync(d);
+      if (withGit) fs.writeFileSync(path.join(d, 'git.exe'), '');
+      return d;
+    }
+
+    /** The file that would be started, in this platform's own spelling. */
+    function started(env: NodeJS.ProcessEnv, cwd: string): string {
+      calls.length = 0;
+      expect(() => spawnGitSync(['status'], { cwd, env })).toThrow();
+      return path.resolve(calls[0].file.split('\\').join('/'));
+    }
+
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      // A directory of its own for each case: found paths are kept for the process.
+      base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'vg-git-exec-')));
+      // The lookup spells paths with backslashes, which only Windows reads.
+      const realStat = fs.statSync;
+      stat = jest
+        .spyOn(fs, 'statSync')
+        .mockImplementation(((f: string) => realStat(f.split('\\').join('/'))) as never);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      fs.rmSync(base, { recursive: true, force: true });
+    });
+
+    it('a git.exe that is a broken link, or a link to a directory, does not end the search', () => {
+      const work = dir('work', false);
+      const good = dir('good');
+      const broken = dir('broken', false);
+      fs.symlinkSync(path.join(base, 'missing.exe'), path.join(broken, 'git.exe'), 'file');
+      const junction = dir('junction', false);
+      fs.symlinkSync(good, path.join(junction, 'git.exe'), 'junction');
+      expect(started({ PATH: `${broken};${good}` }, work)).toBe(path.join(good, 'git.exe'));
+      expect(started({ PATH: `${junction};${good}` }, work)).toBe(path.join(good, 'git.exe'));
+      expect(started({ PATH: `${broken};${junction}` }, work)).toBe(NOT_FOUND);
+    });
+
+    it('a git.exe that is a link to a file is taken', () => {
+      const linked = dir('linked', false);
+      fs.symlinkSync(path.join(dir('good'), 'git.exe'), path.join(linked, 'git.exe'), 'file');
+      expect(started({ PATH: linked }, dir('work', false))).toBe(path.join(linked, 'git.exe'));
+    });
+
+    it('reads PATH under any spelling, the first in sort order, and the process PATH when there is none', () => {
+      const work = dir('work', false);
+      const [a, b] = [dir('a'), dir('b')];
+      expect(started({ Path: a }, work)).toBe(path.join(a, 'git.exe'));
+      expect(started({ Path: a, PATH: b }, work)).toBe(path.join(b, 'git.exe'));
+      const saved = process.env.PATH;
+      try {
+        process.env.PATH = a;
+        expect(started({ OTHER: '1' }, work)).toBe(path.join(a, 'git.exe'));
+      } finally {
+        process.env.PATH = saved;
+      }
+    });
+
+    it('a found git is kept for the same PATH and working directory only', () => {
+      const work = dir('work', false);
+      const [a, b] = [dir('a'), dir('b')];
+      const both = `${a};${b}`;
+      expect(started({ PATH: both }, work)).toBe(path.join(a, 'git.exe'));
+      stat.mockClear();
+      expect(started({ PATH: both }, work)).toBe(path.join(a, 'git.exe'));
+      expect(stat).not.toHaveBeenCalled();
+      // The same PATH, run in `a`: the git there is now the repository's own.
+      expect(started({ PATH: both }, a)).toBe(path.join(b, 'git.exe'));
+      // Another PATH in the same directory.
+      expect(started({ PATH: b }, work)).toBe(path.join(b, 'git.exe'));
+    });
+
+    it('a git that was not found is looked for again', () => {
+      const work = dir('work', false);
+      const late = dir('late', false);
+      expect(started({ PATH: late }, work)).toBe(NOT_FOUND);
+      fs.writeFileSync(path.join(late, 'git.exe'), '');
+      expect(started({ PATH: late }, work)).toBe(path.join(late, 'git.exe'));
+    });
   });
 });
 

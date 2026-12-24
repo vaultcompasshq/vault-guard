@@ -2262,8 +2262,14 @@ PATH the child is given and starts it by absolute path with no shell. It skips
 an empty or relative entry, and an entry that is or resolves into the working
 directory or a repository that holds it. A repository that contains the user's
 home directory is not skipped: it is the user's own, and a per-user Git for
-Windows is installed below it. Only `git.com` and `git.exe` are looked for, as
-libuv does; a `git.cmd` cannot be started without a shell. When nothing is
+Windows is installed below it. The same holds for the working directory, with
+or without a `.git`: when git runs in the home directory, or in one that
+contains it, an absolute entry inside that directory is taken; an empty or
+relative one is still skipped. Only `git.com` and `git.exe` are looked for, as
+libuv does; a `git.cmd` cannot be started without a shell. Only a regular file
+counts, links followed: a broken link or a junction of that name does not end
+the search. A git once found is kept for the same PATH and working directory;
+a miss is looked up again. When nothing is
 found the start fails with the ENOENT a missing git always gave, never by
 falling back to the bare name. git's argv and the text of errors stay those of
 a bare `git`. `NoDefaultCurrentDirectoryInExePath` is set in the child's
@@ -2274,15 +2280,24 @@ there the working directory is searched only when PATH names it.
 **Enforced by:** `git-exec.test.ts`: the `findGitOnWindowsPath` and `how git is
 started` blocks (every platform), and `only git-exec.ts, and the editor
 extension, which starts no git, load child_process`; and
-`windows-git-cwd-search.test.ts`, which the `test (windows)` CI job runs: it
-plants each of the four files at the root of a repository and runs the built
-CLI and the exported functions that start git, with the variable unset and set, with
-no git on PATH, and with a PATH entry that leads to the repository.
+`windows-git-cwd-search.test.ts`, which is written for the `test (windows)` CI
+job: it is to plant each of the four files at the root of a repository and run
+the built CLI and the exported functions that start git, with the variable
+unset and set, with no git on PATH, and with a PATH entry that leads to the
+repository. Those cases have not yet been run on Windows.
 
 **Known limits.** The rule covers the packages. Repository scripts under
 `scripts/` and `bench/` start git, npm and others by name; they run in this
 repository only. The editor extension starts the program its machine-scoped
-`vaultGuard.executable` setting names, in the editor's own working directory.
+`vaultGuard.executable` setting names, by that name, but in its own install
+directory (`context.extensionPath`) and with
+`NoDefaultCurrentDirectoryInExePath` set for it; no test covers that start.
+Whether an entry leads into the repository is decided on the path `realpath`
+gives. The unit tests fake `realpath`, so drives made with `subst`, 8.3 short
+names and what Windows returns for a `\\?\` path are not tested. When
+`realpath` fails the path is compared as written, and a `\\?\` spelling of the
+repository is then not recognised. If the home directory variable points
+inside the scanned repository, that repository is taken as the user's own.
 A git found on PATH is trusted, and so is what the user's git configuration
 makes git run.
 

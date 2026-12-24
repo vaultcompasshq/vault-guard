@@ -38,7 +38,7 @@ export interface GitLookup {
   cwd: string;
   /** The user's home directory, or `''` when it is not known. */
   home: string;
-  /** Whether something other than a directory is there. */
+  /** Whether a regular file is there, links followed. False for a broken link or a link to a directory. */
   isFile(file: string): boolean;
   exists(file: string): boolean;
   /** Symlinks and short names resolved; the input when that is not possible. */
@@ -72,6 +72,11 @@ function isInside(dir: string, target: string): boolean {
  * directory, and every directory at or above it that holds a `.git`. One that
  * contains the user's home directory is left out: that is the user's own tree
  * (dotfiles kept in git), and a per-user Git for Windows is installed below it.
+ *
+ * That holds for the working directory too, with or without a `.git`: when git
+ * runs in the home directory, or in one that contains it, an absolute PATH
+ * entry inside that directory is taken. An empty or relative entry is still
+ * skipped, and so is a repository below home.
  */
 function repositoryDirs(lookup: GitLookup): string[] {
   const start = lookup.realpath(lookup.cwd);
@@ -141,9 +146,11 @@ function windowsGit(cwd: string, env: NodeJS.ProcessEnv): string {
       pathValue,
       cwd,
       home: homeDir(),
+      // Follows links: a broken link or a junction named git.exe is not git,
+      // and must not end the search before the real one.
       isFile: f => {
         try {
-          return !fs.lstatSync(f).isDirectory();
+          return fs.statSync(f).isFile();
         } catch {
           return false;
         }

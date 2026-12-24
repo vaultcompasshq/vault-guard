@@ -17,7 +17,8 @@ import path from 'path';
  * `dist` of core and the CLI. Build before running this file.
  *
  * The cases with a planted file need Windows, so they are skipped anywhere
- * else; the "test (windows)" CI job runs them. The cases with none planted run
+ * else; they are written for the "test (windows)" CI job and have not yet been
+ * run on Windows. The cases with none planted run
  * everywhere: they show that each function here does start git. This file's
  * name must not hold the text `pre-commit-hook`: `pnpm test:windows` ignores
  * every path that does.
