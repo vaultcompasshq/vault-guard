@@ -139,11 +139,11 @@ describe('old and new file digests under the derivation cap', () => {
   // Two findings that share a position (two copies of a file) and differ in
   // severity: which entry the first one uses up decides the second.
   it.each([
-    ['new critical, old low', 'critical', 'low', 0, 'high', 1],
-    ['new critical, old low', 'critical', 'low', 1, 'high', 0],
-    ['new low, old critical', 'low', 'critical', 0, 'high', 1],
-    ['new low, old critical', 'low', 'critical', 1, '', 1],
-  ] as const)('uses up the recorded entry when both forms match: %s at cap %#', (_n, newSev, oldSev, cap, reported, legacy) => {
+    ['new critical, old low', 0, 'critical', 'low', 'high', 1],
+    ['new critical, old low', 1, 'critical', 'low', 'high', 0],
+    ['new low, old critical', 0, 'low', 'critical', 'high', 1],
+    ['new low, old critical', 1, 'low', 'critical', '', 1],
+  ] as const)('uses up the recorded entry when both forms match: %s at cap %i', (_n, cap, newSev, oldSev, reported, legacy) => {
     const results: FileScanResult[] = [{ file: abs('a'), matches: [match({ severity: 'low' }), match({ severity: 'high' })] }];
     const entries = [entryFor('a', 'old', { severity: oldSev }), entryFor('a', 'new', { severity: newSev })];
     const out = apply(results, entries, new ContentKeyRun(cap));
@@ -158,6 +158,61 @@ describe('old and new file digests under the derivation cap', () => {
     expect(run.overCapFileDigests).toBe(row.noDigest);
     expect(run.capExceeded).toBe(row.noDigest > 0);
     expect(contentKeyCapDiagnostic(run).ctx.file_digests).toBe(row.noDigest > 0 ? row.noDigest : undefined);
+  });
+
+  // Two findings in file a, then a new-form file b: file a takes one place in
+  // the cap, whatever the form of its entries and in whichever order, so at
+  // cap 2 file b still gets its digest. Recorded from the same earlier reader.
+  const A_OLD_OLD = [{ form: 'old', line: 1 }, { form: 'old', line: 2 }] as const;
+  const A_NEW_OLD = [{ form: 'new', line: 1 }, { form: 'old', line: 2 }] as const;
+  const A_OLD_NEW = [{ form: 'old', line: 1 }, { form: 'new', line: 2 }] as const;
+  // The same bytes in the index and on disk: two copies, one place.
+  const A_TWO_COPIES = [{ form: 'old', line: 1 }, { form: 'old', line: 1, source: 'worktree' }] as const;
+  it.each([
+    ['old then old', 0, A_OLD_OLD, 'b1', 2, 0],
+    ['old then old', 1, A_OLD_OLD, 'b1', 2, 1],
+    ['old then old', 2, A_OLD_OLD, '', 2, 2],
+    ['new then old', 0, A_NEW_OLD, 'a1,b1', 1, 0],
+    ['new then old', 1, A_NEW_OLD, 'b1', 1, 1],
+    ['new then old', 2, A_NEW_OLD, '', 1, 2],
+    ['old then new', 0, A_OLD_NEW, 'a2,b1', 1, 0],
+    ['old then new', 1, A_OLD_NEW, 'b1', 1, 1],
+    ['old then new', 2, A_OLD_NEW, '', 1, 2],
+    ['old in two copies', 0, A_TWO_COPIES, 'b1', 2, 0],
+    ['old in two copies', 1, A_TWO_COPIES, 'b1', 2, 1],
+    ['old in two copies', 2, A_TWO_COPIES, '', 2, 2],
+  ] as const)('one file takes one place in the cap: %s, then a new-form file, at cap %i', (_n, cap, inA, reported, legacy, places) => {
+    const found = inA.map(f => match({ line: f.line, offset: f.line * 30, ...('source' in f ? { source: f.source } : {}) }));
+    const entries = [
+      ...inA.map((f, i) => entryFor('a', f.form, { fingerprint: rootPositionalFingerprint(root, abs('a'), found[i]), line: f.line })),
+      entryFor('b', 'new'),
+    ];
+    const run = new ContentKeyRun(cap);
+    const out = apply([{ file: abs('a'), matches: found }, { file: abs('b'), matches: [match()] }], entries, run);
+    expect(out.results.flatMap(r => r.matches.map(m => `${path.basename(r.file, '.env')}${m.line}`)).join()).toBe(reported);
+    expect(out.legacyFileDigestSuppressed).toBe(legacy);
+    expect(run.derivations).toBe(places);
+  });
+
+  it.each([
+    ['old form only', ['old'], 10],
+    ['old form only, past the cap', ['old'], 0],
+    ['both forms', ['old', 'new'], 10],
+  ] as const)('reads a file once, however many of its findings the baseline names: %s', (_n, forms, cap) => {
+    const found = Array.from({ length: 40 }, (_x, i) => match({ line: i + 1, offset: i * 30 }));
+    const entries = found.map((m, i) =>
+      entryFor('a', forms[i % forms.length], { fingerprint: rootPositionalFingerprint(root, abs('a'), m), line: m.line }),
+    );
+    const readBytes = jest.fn(() => bytesFor('a'));
+    const out = applyBaseline([{ file: abs('a'), matches: found }], { fingerprints: new Set(), entries }, {
+      anchor: root,
+      contentRoot: root,
+      isValueBearing: () => false,
+      readBytes,
+      contentKeys: new ContentKeyRun(cap),
+    });
+    expect(out.suppressed).toBe(40);
+    expect(readBytes).toHaveBeenCalledTimes(1);
   });
 
   it('derives nothing for a file whose entries all hold the old form', () => {

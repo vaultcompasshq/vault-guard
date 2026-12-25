@@ -2089,10 +2089,13 @@ slow is derived, but the file still takes its place in the cap
 (`ContentKeyRun.reserveFileDigest`): giving the place back would let a later
 file get a digest it was refused before, so which findings are suppressed
 would depend on the form of other files' entries. When entries of both forms
-match one finding, the new one is used up first, as before. A finding an
-old-form entry suppressed at the cap does not count its file in
-`ctx.file_digests`, so a baseline holding only the old form raises no
-`fingerprint.cap_exceeded` for its file digests (issue 284).
+match one finding, the new one is used up first, as before. A finding that
+an old-form entry still suppresses does not by itself count its file in
+`ctx.file_digests` (issue 284). An old-form entry whose file has changed
+since it was written matches neither form: the slow digest is asked for, and
+past the cap that file is counted. The reader asks for the place, the old
+digest and the slow one at most once each per file copy, however many
+findings the file has.
 
 Compatibility is the `vg-fp-v2` treatment, for the same window (throughout
 1.15.x, dropped no earlier than 1.16.0):
@@ -2129,8 +2132,9 @@ the cap refused a slow digest`);
 entries at caps below, at and above the number of files, whose values were
 recorded from the reader that derived the new form first; `uses up the
 recorded entry when both forms match`; `counts only files left without a
-digest they needed`; `derives nothing for a file whose entries all hold the
-old form`);
+digest they needed`; `one file takes one place in the cap`; `reads a file
+once, however many of its findings the baseline names`; `derives nothing for
+a file whose entries all hold the old form`);
 `packages/cli/src/__tests__/integration/baseline-entries.test.ts` (`baseline
 --write writes the slow form, never the SHA-256 of the file, and the next
 scan matches it`, `an entry holding the old plain digest still suppresses,

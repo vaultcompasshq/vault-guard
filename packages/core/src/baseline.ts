@@ -393,18 +393,27 @@ export function applyBaseline(
     byKey.set(entry.fingerprint, list);
   }
   const contentKeys = ctx.contentKeys ?? new ContentKeyRun();
-  // The bytes of one copy of a file, or null when they cannot be read.
-  const bytesOf = (file: string, m: SecretMatch): Buffer | null => {
-    try {
-      return ctx.readBytes ? ctx.readBytes(file, m.source, m.stage) : fs.readFileSync(file);
-    } catch {
-      return null;
-    }
-  };
-  // Both keyed by path AND source, so a blob and its disk copy never share a
+  // All keyed by path AND source, so a blob and its disk copy never share a
   // digest. Each is computed only when an entry at the finding's position
   // carries a file_digest to compare with, and then once per file copy.
   const copyKey = (file: string, m: SecretMatch): string => `${file}\0${m.source ?? 'file'}\0${m.stage ?? ''}`;
+  // The bytes of one copy of a file, or null when they cannot be read. Only
+  // the last copy is held: a file's findings come together, so its digests
+  // share one read and no more than one file is kept in memory here.
+  let last: { key: string; bytes: Buffer | null } | undefined;
+  const bytesOf = (file: string, m: SecretMatch): Buffer | null => {
+    const key = copyKey(file, m);
+    if (last?.key !== key) {
+      let bytes: Buffer | null;
+      try {
+        bytes = ctx.readBytes ? ctx.readBytes(file, m.source, m.stage) : fs.readFileSync(file);
+      } catch {
+        bytes = null;
+      }
+      last = { key, bytes };
+    }
+    return last.bytes;
+  };
   const digests = new Map<string, string | null>();
   const digestOf = (file: string, m: SecretMatch): string | null => {
     const k = copyKey(file, m);
@@ -426,10 +435,19 @@ export function applyBaseline(
   };
   // A file matched in the old form takes its place in the run's cap without
   // the derivation. If it did not, whether a later file gets a digest, and so
-  // whether its finding is suppressed, would depend on this file's form.
+  // whether its finding is suppressed, would depend on this file's form. The
+  // answer cannot change within a run (places are never given back), so it is
+  // asked once per file copy.
+  const reserved = new Map<string, boolean>();
   const reserveDigest = (file: string, m: SecretMatch): boolean => {
-    const bytes = bytesOf(file, m);
-    return bytes !== null && contentKeys.reserveFileDigest(contentRelPath(file, ctx.contentRoot), bytes);
+    const k = copyKey(file, m);
+    let held = reserved.get(k);
+    if (held === undefined) {
+      const bytes = bytesOf(file, m);
+      held = bytes !== null && contentKeys.reserveFileDigest(contentRelPath(file, ctx.contentRoot), bytes);
+      reserved.set(k, held);
+    }
+    return held;
   };
 
   let suppressed = 0;

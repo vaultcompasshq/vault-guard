@@ -312,6 +312,8 @@ export class ContentKeyRun {
   }
 
   /**
+   * @internal For {@link applyBaseline} only; not part of the package API.
+   *
    * Take the place in the cap that {@link fileDigest} would take for this copy
    * of a file, without deriving anything. False when the cap leaves no place;
    * that is not recorded as a refusal, since the caller has another way to
