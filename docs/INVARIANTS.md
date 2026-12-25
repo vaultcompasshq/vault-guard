@@ -742,6 +742,29 @@ certificate block that follows a mention, a hex dump), is
 halves green. A documentation line that is itself a lone 40+ character
 mixed-case base64-looking token right after a header counts as a body.
 
+**A key written out line by line is reported only when it is a complete key**
+(issue 313). A header that both PEM paths decline is read once more
+(`isWrittenKey`, `packages/core/src/utils/placeholder.ts`, and
+`readWrittenBody`, `packages/core/src/utils/pem-written-forms.ts`) when its lines
+are all behind one comment leader (`//`, `#` or `*`, with or without a space),
+each a string literal, each written by its own `echo "..." >> file`, or joined by
+`&#10;` or another newline character reference. The reading takes what is between
+the syntax and nothing else, and it can only add a finding. The lines must decode to
+a complete private key for the header's label (`isCompleteKeyStructure`), or
+stand behind the `Proc-Type` and `DEK-Info` lines of a legacy encrypted key and
+be whole cipher blocks, and must also pass what the same lines have to pass in
+their plain form. So a public key, a certificate, an image, a hash list, an
+excerpt or random base64 written the same way is not reported by it. A file of
+many headers costs time linear in its size, because a reading stops at the next
+armor marker, and a header that is a label costs a look at one line. A body
+folded under 14 columns without an END footer is declined, as in the plain form.
+
+**Enforced by:** `pem-body-written-forms.test.ts` (core): `issue 313: a key
+written out line by line is reported as the same key is in its plain form`,
+`issue 313: a last line of one character is part of the body`, `issue 313: the
+same syntax around something that is not a private key stays silent`, and `issue
+313: reading the written-out forms costs time linear in the input`.
+
 **The explicit-parameter check reads shape only, by decision** (issue 313). A
 body folded under 40 columns that repeats itself is declined as filler, except
 an EC key written with explicit curve parameters, whose public constants repeat
