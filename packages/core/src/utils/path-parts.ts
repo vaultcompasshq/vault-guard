@@ -31,7 +31,7 @@ export function splitPathParts(filePath: string): string[] {
  * Context words (`docs`, `tests`, `examples`, anything ending in `test`) must
  * come from the tree being scanned, never from wherever that tree happens to
  * be checked out. The Action scans an absolute root and `--staged` hands over
- * absolute paths, so a checkout under `/home/runner/work/docs/docs` or
+ * absolute paths, so a checkout under `/srv/work/docs/docs` or
  * `/tmp/loadtest/repo` would otherwise make every file in it a "docs" or
  * "test" file and quietly downgrade its findings.
  *

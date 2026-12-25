@@ -137,7 +137,7 @@ describe('applyPathAwareSeverity on Rust test files', () => {
 });
 
 describe('applyPathAwareSeverity judges context relative to the scan root', () => {
-  const root = '/home/runner/work/docs/loadtest/repo';
+  const root = '/srv/work/docs/loadtest/repo';
 
   it('does not downgrade in src/config.ts when the ROOT path contains docs and loadtest', () => {
     const [out] = applyPathAwareSeverity(
