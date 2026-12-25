@@ -116,6 +116,15 @@ const STILL_HIGH = [
   'not-a-credential-fjwqkzxvbnmtrplkgh',
   'not-an-api-key-txlmhhabmuhqmsvamjdycurk',
   'not_a_credential_a04937b61e64f66eb6f42f5e9e0b7261',
+  // a listed phrase with more, or other, words beside it than the rule allows
+  'not-a-credential-xkq-vzj-wmt-rpb-dnq-hfg-ztk-bqp',
+  'not-a-credential-x-k-q-v-z-j-w-m-t-r-p-b',
+  'not-a-credential-abwk-eojq-uzpi-ihxo',
+  'not-a-credential-zopuki-ravone-mibute-dogasi-kelufo-nivape',
+  'not-a-credential-qwzkrtpl-vbnmxkdj-hgfrtsqw',
+  'this-key-is-not-used-cobalt-ferret-muslin-orbit-tundra-walnut',
+  'this-key-is-not-used-by-local-models',
+  'this-key-is-not-required-in-dev',
   // other languages
   'no-me-gusta-la-lechuga-verde',
   'todo-cambia-nada-permanece',
@@ -124,10 +133,17 @@ const STILL_HIGH = [
 
 describe('a value that says it is not a credential is lowered to low, with the reason', () => {
   it.each(LOWERED)('%s', value => {
-    const json = only(`{ "apiKey": "${value}", "port": 1 }\n`, 'settings.json');
+    const json = only(`{ "apiKey": "${value}" }\n`, 'settings.json');
     expect(json).toMatchObject({ type: 'api-key-generic', severity: 'low', demotion: RECORD });
     const ts = only(`export const LOOKUP_SECRET = '${value}';\n`);
     expect(ts).toMatchObject({ type: 'secret-generic', severity: 'low', demotion: RECORD });
+  });
+
+  it('the first two examples of the issue, in the form the issue gives them', () => {
+    const yml = '    steps:\n      - name: ping upstream\n        env:\n          REPORT_API_KEY: leave-blank-this-key-is-not-needed\n        run: echo "upstream call skipped"\n';
+    expect(only(yml, 'ci.yml')).toMatchObject({ severity: 'low', demotion: RECORD });
+    const ts = '  return {\n    apiKey: "stated-openly-not-a-credential",\n  };\n}\n';
+    expect(only(ts)).toMatchObject({ severity: 'low', demotion: RECORD });
   });
 
   it('the third shape of the issue has no listed phrase and keeps high', () => {
@@ -145,7 +161,7 @@ describe('a value that says it is not a credential is lowered to low, with the r
 
 describe('real-shaped and human-chosen values keep high and carry no record', () => {
   it.each(STILL_HIGH)('%s', value => {
-    const json = only(`{ "apiKey": "${value}", "port": 1 }\n`, 'settings.json');
+    const json = only(`{ "apiKey": "${value}" }\n`, 'settings.json');
     expect([json.type, json.severity, json.demotion]).toEqual(['api-key-generic', 'high', undefined]);
     const ts = only(`export const LOOKUP_SECRET = '${value}';\n`);
     expect([ts.type, ts.severity, ts.demotion]).toEqual(['secret-generic', 'high', undefined]);
@@ -172,8 +188,6 @@ describe('the phrase list is closed', () => {
       'api key is not required',
       'api key is not used',
       'this key is not needed',
-      'this key is not required',
-      'this key is not used',
       'credential not needed',
       'credential not required',
       'credential is not needed',
@@ -217,40 +231,136 @@ describe('readsAsPlaceholderPhrase', () => {
     ['a word of 20 letters', 'not-a-credential-' + 'banana'.repeat(3) + 'ba'],
     ['a word with no vowel', 'not-a-credential-kqvz'],
     ['a run of five consonants', 'not-a-credential-akqvzta'],
-    ['more than 120 characters', 'not-a-credential' + '-label'.repeat(18)],
+    ['a word of three letters with no vowel', 'not-a-credential-xkq'],
+    ['a word of two letters with no vowel', 'not-a-credential-db'],
+    ['a single letter other than a or i', 'not-a-credential-e'],
+    ['four words outside the phrase, after it', 'not-a-credential-in-any-of-these'],
+    ['four words outside the phrase, on both sides', 'so-it-is-not-a-credential-here'],
+    ['25 letters outside the phrase', 'not-a-credential-banana-banana-bananabananab'],
+    ['more than 120 characters', 'not-a-credential' + '-'.repeat(105)],
     ['nothing at all', ''],
     ['separators only', '--__--'],
   ])('never, whatever phrase it holds: %s', (_name, value) => {
     expect(readsAsPlaceholderPhrase(value)).toBe(false);
   });
 
-  it('a word of 19 letters and a value of 120 characters are inside the bounds', () => {
-    expect(readsAsPlaceholderPhrase('not-a-credential-' + 'banana'.repeat(3) + 'b')).toBe(true);
-    const longest = 'not-a-credential' + '-label'.repeat(17) + '-a';
-    expect(longest).toHaveLength(120);
-    expect(readsAsPlaceholderPhrase(longest)).toBe(true);
+  it.each([
+    ['a word of 19 letters', 'not-a-credential-' + 'banana'.repeat(3) + 'b'],
+    ['three words outside the phrase', 'this-is-not-a-credential-here'],
+    ['24 letters outside the phrase', 'not-a-credential-banana-banana-bananabanana'],
+    ['the single letters a and i', 'i-not-a-credential-a'],
+    ['120 characters', 'not-a-credential' + '-'.repeat(104)],
+    ['a second listed phrase inside the three words', 'not-a-credential-credential-not-needed'],
+  ])('inside the bounds: %s', (_name, value) => {
+    expect(readsAsPlaceholderPhrase(value)).toBe(true);
   });
 });
 
-describe('the literal has to end where the match ends', () => {
+describe('the value has to stand alone on its line', () => {
   const V = 'stated-openly-not-a-credential';
+  const R = '9f3kQ2mZ8xT1vB7nW4cY6d';
+
+  /** The finding on the phrase, which comes first in every snippet here. */
+  function first(text: string, filePath = 'src/config.ts'): SecretMatch {
+    const [m] = scanner.scanContent(text, { filePath });
+    expect(m).toBeDefined();
+    return m;
+  }
+
+  const high = (m: SecretMatch): void => {
+    expect([m.severity, m.demotion]).toEqual(['high', undefined]);
+  };
 
   it.each([
     ['a JSON field', `{"apiKey": "${V}"}`],
-    ['a JSON field before another', `{\n  "apiKey": "${V}",\n  "other": "x"\n}`],
+    ['the last field of a JSON object', `{\n  "other": "x",\n  "apiKey": "${V}"\n}`],
+    ['a property before another', `{\n  apiKey: "${V}",\n  other: "x",\n}`],
     ['an object property', `f({ apiKey: "${V}" })`],
+    ['every closing character', `f([{ apiKey: "${V}" } ] ) ;,\nnext()\n`],
     ['a call argument', `f(apiKey="${V}")`],
     ['a statement', `const apiKey = "${V}";`],
     ['a statement with no semicolon', `apiKey = "${V}"\nnext = 1\n`],
-    ['a line comment after it', `apiKey = "${V}" // local`],
-    ['a hash comment after it', `apiKey = "${V}" # local`],
-    ['a markup attribute', `<Client apiKey="${V}" />`],
     ['a bare YAML or env value', `API_KEY=${V}\nOTHER=1\n`],
     ['a bare value at the end of the file', `API_KEY: ${V}`],
     ['a bare value with CRLF', `API_KEY: ${V}\r\nother: 1\r\n`],
-    ['a bare value with a comment', `API_KEY: ${V}  # local\n`],
+    ['a bare value before blank lines and a shallower line', `  API_KEY: ${V}\n\n   \nother: 1\n`],
+    ['a bare value before a shallower list item', `  - name: a\n    API_KEY: ${V}\n  - name: b\n`],
+    ['a comment line before it that ends in a full stop', `# Local only.\nAPI_KEY=${V}\n`],
+    ['a comment line after it', `API_KEY=${V}\n# next\nOTHER=1\n`],
   ])('lowered: %s', (_name, text) => {
     expect(only(text).demotion).toEqual(RECORD);
+  });
+
+  it.each([
+    ['a URL that ends its line at the phrase', `https://x.dev/?api_key=${V}\n`],
+    ['CRLF and a separate next line', `API_KEY=${V}\r\n${R}\r\n`],
+    ['a line of a heredoc and an unrelated next line', `cat <<E\napi_key=${V}\n${R}\nE\n`],
+  ])('lowered, with an unrelated next line: %s', (_name, text) => {
+    expect(first(text).demotion).toEqual(RECORD);
+  });
+
+  it.each([
+    ['an identifier on the next line', `char* api_key = "${V}"\n  REAL_PART;`],
+    ['a prefixed literal on the next line', `api_key = "${V}"\n  L"${R}";`],
+    ['a line comment, then a concatenation', `apiKey = "${V}" // c\n  + "${R}"`],
+    ['a block comment, then a concatenation', `apiKey = "${V}" /* c */ + "${R}"`],
+    ['a closing bracket, then a concatenation', `f(apiKey = "${V}") + "${R}"`],
+    ['a comma, then a literal', `apiKey = "${V}", "${R}"`],
+    ['<> on the next line', `api_key = "${V}"\n  <> "${R}"`],
+    ['^ on the next line', `api_key = "${V}"\n  ^ "${R}"`],
+    ['+ after a comment line', `apiKey = "${V}"\n  // c\n  + "${R}"`],
+    ['+ after a comment line, none of them indented', `apiKey = "${V}"\n// c\n+ "${R}"`],
+    ['a shell word going on with a comma', `API_KEY="${V}",${R}\n`],
+    ['a shell word going on with a semicolon', `API_KEY="${V}";${R}\n`],
+    ['a shell word going on with ]', `API_KEY="${V}"]${R}\n`],
+    ['a shell word going on with }', `API_KEY="${V}"}${R}\n`],
+    ['a shell word going on with )', `API_KEY="${V}")${R}\n`],
+    ['a shell word going on with >', `API_KEY="${V}">${R}\n`],
+    ['a second assignment on the line', `API_KEY="${V}"; TOK=${R}\n`],
+    ['a comment after a bare value', `API_KEY=${V} # ${R}\n`],
+    ['a comment after a quoted value', `API_KEY="${V}" # real: ${R}\n`],
+    ['a comment that holds an assignment', `API_KEY="${V}" # api_key=${R}\n`],
+    ['a second generic key on the line', `{"api_key":"${V}","secret":"${R}"}`],
+    ['a second key of any name on the line', `{"api_key":"${V}","tok":"${R}"}`],
+    ['a YAML plain value folded on to the next line', `api_key: ${V}\n  ${R}\nother: 1\n`],
+    ['a YAML value on the line after its key', `api_key:\n  ${V}\n  ${R}\n`],
+    ['a list item at the indentation of the key', `api_key: ${V}\n- ${R}\n`],
+    ['an INI value continued by indentation', `api_key = ${V}\n    ${R}\n`],
+    ['a folded value after a blank line', `api_key: ${V}\n\n  ${R}\n`],
+    ['a next line indented with other whitespace', `  api_key: ${V}\n\t${R}\n`],
+    ['a quoted value on the line after its key', `apiKey =\n"${V}"\n`],
+    ['a block comment on the next line', `apiKey = "${V}"\n/* c */ + "${R}"`],
+    ['more than 20 comment lines after it', `API_KEY=${V}\n${'# c\n'.repeat(21)}OTHER=1\n`],
+    ['a comment after it', `API_KEY: ${V}  # local\n`],
+    ['a markup attribute', `<Client apiKey="${V}" />`],
+    ['a JSON field with another on the next line', `{\n  "apiKey": "${V}",\n  "other": "x"\n}`],
+  ])('keeps high: %s', (_name, text) => {
+    high(first(text));
+  });
+
+  it.each(['"', "'", '`', '+', '.', '&', '|', '\\', '%', '?', '<', '^', ',', ';'])('keeps high: the next line starts with %s', c => {
+    high(first(`apiKey = "${V}"\n${c} rest\n`));
+    high(first(`API_KEY=${V}\n${c} rest\n`));
+  });
+
+  it.each(['f', 'r', 'b', 'u', 'l', 'F', 'R', 'B', 'U', 'L', 'fr', 'Rb', 'bR', 'LR', 'uR', 'u8', '$', '@', '$@'])(
+    'keeps high: the next line starts with a string prefixed %s',
+    p => {
+      high(first(`apiKey = "${V}"\n${p}"rest"\n`));
+      high(first(`apiKey = "${V}"\n${p}'rest'\n`));
+    },
+  );
+
+  it.each(['\\', '+', '-', '*', '/', '%', '&', '|', '^', '<', '>', '=', '?', '.', '~', '!'])(
+    'keeps high: the line before ends in %s',
+    c => {
+      high(first(`value ${c}\napiKey = "${V}"\n`));
+      high(first(`value ${c} \r\nAPI_KEY=${V}\n`));
+    },
+  );
+
+  it('a comment line that ends in a backslash still counts as the line before', () => {
+    high(first(`// value \\\napiKey = "${V}"\n`));
   });
 
   it.each([
@@ -290,10 +400,10 @@ describe('only api-key-generic and secret-generic', () => {
 
   it('a provider-format key on the same line keeps critical', () => {
     const key = ['AI', 'za'].join('') + 'Zk7Qm2nXp9vLw4sR8tYc3bH6jF1aD5eZ0Wq';
-    const ms = scanner.scanContent(`cfg({ apiKey: "stated-openly-not-a-credential", map: "${key}" })\n`);
+    const ms = scanner.scanContent(`cfg({ map: "${key}", apiKey: "stated-openly-not-a-credential" })\n`);
     expect(ms.map(m => [m.type, m.severity])).toEqual([
-      ['api-key-generic', 'low'],
       ['gcp-api-key', 'critical'],
+      ['api-key-generic', 'low'],
     ]);
   });
 

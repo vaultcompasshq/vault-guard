@@ -13,7 +13,7 @@ import {
 import { VaultGuardConfig } from '../config';
 import { shannonEntropy, DEFAULT_ENTROPY_THRESHOLD } from '../utils/entropy';
 import { isPlaceholderSecret, isNonSecretConnectionString, isSampleJwt, isRedactedTemplateValue, isEnvVarNameToken, isCodeIdentifierReference, isPasswordHash, isPemHeaderWithoutBody, isSequentialRunPlaceholder, isShortDockerPatExample } from '../utils/placeholder';
-import { literalEndsAt, readsAsPlaceholderPhrase } from '../utils/placeholder-phrase';
+import { readsAsPlaceholderPhrase, standsAloneOnItsLine } from '../utils/placeholder-phrase';
 import { applyPathAwareSeverity } from '../utils/path-severity';
 import { contextPathFor } from '../utils/path-parts';
 import { decodeTextBuffer } from '../utils/text-decode';
@@ -835,9 +835,9 @@ export class SecretScanner {
 
   /**
    * The placeholder-phrase demotion of one match (issue 230): the rule is a
-   * built-in one of {@link PLACEHOLDER_PHRASE_IDS}, the captured value holds a
-   * listed phrase and nothing but words, and the literal ends where the
-   * capture does.
+   * built-in one of {@link PLACEHOLDER_PHRASE_IDS}, the captured value is a
+   * listed phrase with at most a few words beside it, and the assignment
+   * stands alone at the end of its line.
    */
   private placeholderPhraseDemotion(m: SecretMatch, content: string): Omit<PlaceholderPhraseDemotion, 'from'> | undefined {
     if (!PLACEHOLDER_PHRASE_IDS.has(m.type) || this.extraPatternIds.has(m.type)) return undefined;
@@ -847,7 +847,7 @@ export class SecretScanner {
     let start = end;
     while (start > m.offset && /[a-zA-Z0-9_-]/.test(content[start - 1])) start--;
     if (!readsAsPlaceholderPhrase(content.slice(start, end))) return undefined;
-    if (!literalEndsAt(content, end, content[start - 1] ?? '')) return undefined;
+    if (!standsAloneOnItsLine(content, m.offset, start, end)) return undefined;
     return { reason: 'placeholder-phrase' };
   }
 

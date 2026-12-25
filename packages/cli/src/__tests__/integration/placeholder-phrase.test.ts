@@ -78,7 +78,7 @@ describe('placeholder-phrase demotion through the CLI', () => {
   });
 
   it('a group of them in a data file gives the same reason', async () => {
-    const rows = Array.from({ length: 30 }, (_, i) => `${i},user${i},api_key="stated-openly-not-a-credential",x`).join('\n');
+    const rows = Array.from({ length: 30 }, (_, i) => `${i},user${i},x,api_key="stated-openly-not-a-credential"`).join('\n');
     const r = await runMode('plain', { 'data/rows.csv': `${rows}\n` }, { format: 'text' });
     expect(r.log).toContain('each demoted to low because the value reads as a placeholder phrase');
     expect(r.log).not.toContain('encoded media');

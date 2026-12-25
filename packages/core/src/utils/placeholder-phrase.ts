@@ -4,7 +4,9 @@
  *
  * This lowers the severity of a reported finding, it never drops one, and it is
  * asked for `api-key-generic` and `secret-generic` only (see
- * `applyContentDemotion` in secret-scanner.ts).
+ * `applyContentDemotion` in secret-scanner.ts). Two questions, and both have to
+ * be answered yes: {@link readsAsPlaceholderPhrase} about the value, and
+ * {@link standsAloneOnItsLine} about what is around it.
  *
  * WHY WHOLE PHRASES AND NOT WORDS
  * -------------------------------
@@ -12,10 +14,10 @@
  * `not`, `no`, `never`, `blank` or `without` as readily as a placeholder does,
  * as well as `key` and `token` in their everyday sense. So neither "reads as
  * English" nor "holds a negating word" separates the two. What a passphrase
- * does not do is say of itself that it is not a credential. Each phrase below
- * names a credential in words that are not everyday English (`credential`,
- * `api key`, `access token`, `real key`) or points at itself (`this key`), and
- * denies it.
+ * does not usually do is say of itself that it is not a credential. Each phrase
+ * below names a credential in words that are not everyday English
+ * (`credential`, `api key`, `access token`, `real key`) or points at itself
+ * (`this key`), and denies it.
  *
  * The list is closed: nothing in a scanned tree, no config key, flag or
  * environment variable adds to it. Lower-case ASCII, words separated by one
@@ -39,8 +41,6 @@ export const PLACEHOLDER_PHRASES: readonly string[] = Object.freeze([
   'api key is not required',
   'api key is not used',
   'this key is not needed',
-  'this key is not required',
-  'this key is not used',
   'credential not needed',
   'credential not required',
   'credential is not needed',
@@ -50,26 +50,30 @@ export const PLACEHOLDER_PHRASES: readonly string[] = Object.freeze([
 /** A value longer than this is never read as a phrase. */
 const MAX_VALUE = 120;
 
+/** How much may stand in the value beside the phrase: this many words, and this many letters in all of them. */
+const MAX_OTHER_WORDS = 3;
+const MAX_OTHER_LETTERS = 24;
+
 /** Lower-case letters with at most a leading capital, under 20 of them. */
 const WORD = /^[A-Za-z][a-z]{0,18}$/;
 
 /**
- * True when a word could be a written word: one of four or more letters has a
- * vowel and no run of five consonants. Random letters beside a listed phrase
- * mostly fail this. It is a second bound, not a dictionary: some random words
- * pass it.
+ * True when a lower-case word has a vowel (`y` counts) and no run of five
+ * consonants, and, if it is a single letter, is `a` or `i`. It is a shape, not
+ * a dictionary: a made-up or random word that has the shape passes.
  */
 function isWordShaped(word: string): boolean {
-  return word.length < 4 || (/[aeiouy]/.test(word) && !/[^aeiouy]{5}/.test(word));
+  if (word.length === 1) return word === 'a' || word === 'i';
+  return /[aeiouy]/.test(word) && !/[^aeiouy]{5}/.test(word);
 }
 
 /**
- * True when `value`, split into words on `-` and `_`, holds one of
- * {@link PLACEHOLDER_PHRASES} as consecutive whole words and nothing in it is
- * anything but a word. A digit, any other character, a capital inside a word, a
- * word of 20 letters or more, or a word that is not word-shaped makes it false
- * whatever phrase is there, so a phrase in front of a random value lowers
- * nothing.
+ * True when `value`, split into words on `-` and `_`, is one of
+ * {@link PLACEHOLDER_PHRASES} as consecutive whole words with at most three
+ * other words beside it, of at most 24 letters together, and every word is
+ * word-shaped. A digit, any other character, a capital inside a word or a word
+ * of 20 letters or more makes it false whatever phrase is there. A value that
+ * meets all of this reads as a placeholder whatever its other words are.
  */
 export function readsAsPlaceholderPhrase(value: string): boolean {
   if (value.length > MAX_VALUE) return false;
@@ -78,45 +82,87 @@ export function readsAsPlaceholderPhrase(value: string): boolean {
   const lower = words.map(w => w.toLowerCase());
   if (!lower.every(isWordShaped)) return false;
   const text = ` ${lower.join(' ')} `;
-  return PLACEHOLDER_PHRASES.some(p => text.includes(` ${p} `));
+  const letters = lower.join('').length;
+  return PLACEHOLDER_PHRASES.some(p => {
+    if (!text.includes(` ${p} `)) return false;
+    const own = p.split(' ');
+    return lower.length - own.length <= MAX_OTHER_WORDS && letters - own.join('').length <= MAX_OTHER_LETTERS;
+  });
 }
 
-/** What may follow a closing quote on the same line when the literal is the whole value. */
-const AFTER_QUOTE = /^(?:[,;)}\]>]|\/>)/;
-/** A comment, which needs a space before it: in a shell word a `#` or `//` right after the quote is more of the value. */
-const COMMENT = /^(?:#|\/[/*])/;
-/** What, on a later line, would still join on to a literal (`+ "..."`, an adjacent string, `.concat`). */
-const JOINS_ON = /^["'`+.&|\\%?]/;
+/** The rest of a line that holds only whitespace and closing punctuation. */
+const LINE_IS_OVER = /^[\s,;)\]}]*$/;
+/** The start of a line that goes on with the value before it: a string, a prefixed string, or an operator. */
+const CONTINUES = /^(?:["'`+.&|\\%?<^,;]|(?:[frbul]{1,2}|u8r?|\$@?|@\$?)["'`])/i;
+/** The end of a line that the next line goes on with. */
+const CONTINUED = /[\\+\-*/%&|^<>=?.~!]$/;
+/** A line that is only a line comment. A block comment is not skipped: what follows it on its line is not read. */
+const COMMENT_LINE = /^(?:#|\/\/|--)/;
+const BLOCK_COMMENT = '/*';
+/** Blank and comment lines passed over on either side before giving up. */
+const MAX_SKIPPED_LINES = 20;
+
+const indentOf = (line: string): string => line.slice(0, line.length - line.trimStart().length);
+
+/** The line that holds `at` or starts there, without its line break, and where the next one starts. */
+function lineFrom(content: string, at: number): { line: string; next: number } {
+  const nl = content.indexOf('\n', at);
+  return nl === -1 ? { line: content.slice(at), next: content.length } : { line: content.slice(at, nl), next: nl + 1 };
+}
 
 /**
- * True when the literal that ends at `end` is the whole value. The two rules
- * capture letters, digits, `-` and `_` only, so the match of
- * `"not-a-credential.9f3k..."` stops at the dot; the part that was read says
- * nothing about the part that was not. `quote` is the character directly
- * before the captured value.
+ * True when the match is a whole assignment that ends its line. The two rules
+ * capture letters, digits, `-` and `_` only, so the capture can be the first
+ * part of a longer value; the part that was read says nothing about the rest.
+ * `matchStart` is where the rule's match (the key) begins, `start` and `end`
+ * bound the captured value. All of these have to hold, and anything not
+ * understood is false, so the finding keeps its severity:
  *
- * A quoted value has to close with the same quote and be followed by the end
- * of the file, a delimiter or a comment, or by a new line that does not
- * continue the expression. A bare value has to end its line, a ` #` comment
- * aside. Anything else is not judged, and the finding keeps its severity.
+ * - key and value are on one line;
+ * - a quoted value closes with the same quote, and after the value the line
+ *   holds only whitespace and `,` `;` `)` `]` `}`. A comment is not allowed;
+ * - the next line that is not blank or a line comment does not start with a
+ *   string or an operator, is not indented deeper than the key's line, and is
+ *   not a list item at the key's indentation;
+ * - the line before does not end in a backslash or an operator.
  */
-export function literalEndsAt(content: string, end: number, quote: string): boolean {
-  let i = end;
-  const skip = (chars: string): void => {
-    while (i < content.length && chars.includes(content[i])) i++;
-  };
-  if (quote !== '"' && quote !== "'") {
-    skip(' \t\r');
-    return i >= content.length || content[i] === '\n' || (i > end && content[i] === '#');
+export function standsAloneOnItsLine(content: string, matchStart: number, start: number, end: number): boolean {
+  if (content.slice(matchStart, start).includes('\n')) return false;
+  const quote = content[start - 1];
+  const quoted = quote === '"' || quote === "'";
+  if (quoted && content[end] !== quote) return false;
+  const rest = lineFrom(content, quoted ? end + 1 : end);
+  if (!LINE_IS_OVER.test(rest.line)) return false;
+  const lineStart = content.lastIndexOf('\n', matchStart) + 1;
+  return !goesOnBelow(content, rest.next, indentOf(content.slice(lineStart, matchStart))) && !goesOnFromAbove(content, lineStart);
+}
+
+function goesOnBelow(content: string, from: number, keyIndent: string): boolean {
+  let at = from;
+  for (let skipped = 0; at < content.length; skipped++) {
+    if (skipped > MAX_SKIPPED_LINES) return true;
+    const { line, next } = lineFrom(content, at);
+    at = next;
+    const text = line.trim();
+    if (text === '' || COMMENT_LINE.test(text)) continue;
+    if (text.startsWith(BLOCK_COMMENT) || CONTINUES.test(text)) return true;
+    const indent = indentOf(line);
+    // Deeper, or indented with other characters so that depth cannot be compared.
+    if (!keyIndent.startsWith(indent)) return true;
+    return indent === keyIndent && text.startsWith('-');
   }
-  if (content[end] !== quote) return false;
-  i = end + 1;
-  skip(' \t\r');
-  if (i >= content.length) return true;
-  if (content[i] !== '\n') {
-    const next = content.slice(i, i + 2);
-    return AFTER_QUOTE.test(next) || (i > end + 1 && COMMENT.test(next));
+  return false;
+}
+
+function goesOnFromAbove(content: string, lineStart: number): boolean {
+  let lineEnd = lineStart - 1;
+  for (let skipped = 0; lineEnd > 0; skipped++) {
+    if (skipped > MAX_SKIPPED_LINES) return true;
+    const from = content.lastIndexOf('\n', lineEnd - 1) + 1;
+    const text = content.slice(from, lineEnd).trim();
+    if (text.endsWith('\\')) return true;
+    if (text !== '' && !COMMENT_LINE.test(text)) return CONTINUED.test(text);
+    lineEnd = from - 1;
   }
-  skip(' \t\r\n');
-  return !JOINS_ON.test(content.slice(i, i + 1));
+  return false;
 }
