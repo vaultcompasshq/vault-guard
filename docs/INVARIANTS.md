@@ -742,6 +742,32 @@ certificate block that follows a mention, a hex dump), is
 halves green. A documentation line that is itself a lone 40+ character
 mixed-case base64-looking token right after a header counts as a body.
 
+**The explicit-parameter check reads shape only, by decision** (issue 313). A
+body folded under 40 columns that repeats itself is declined as filler, except
+an EC key written with explicit curve parameters, whose public constants repeat
+(`isExplicitEcKey`, `packages/core/src/utils/pem-structure.ts`). That exception
+asks for the DER shape of such a key and a private scalar that is not filler. It
+does not compare the field OID, the curve, the base point or the order with any
+real curve, so a body of the right shape with any field OID, an empty curve
+SEQUENCE, or a base point and an order of one byte is reported, as the 40-column
+rule reports it at 64 columns. Asking for one of the two X9.62 field OIDs would
+stop reporting bodies that are reported today, so it is not asked for. What the
+exception does not cover keeps its decline: a named-curve key, a `[0]` or an
+algorithm parameter that is not an `ECParameters` SEQUENCE, a PKCS8 key whose
+inner key is not SEC1, and a scalar shorter than 16 bytes or with fewer than
+half its bytes distinct.
+
+Known limit: the 16-byte minimum also covers real keys on the two WTLS curves
+of 112 and 113 bits, whose scalars are 14 bytes (wtls1) and 15 (wtls8). With
+explicit parameters such a key is reported at 40 columns and wider and not
+under 40.
+
+**Enforced by:** `pem-body-ec-shape.test.ts` (core): `issue 313: the 6-gram
+waiver is for explicit curve parameters only`, `issue 313: the parameter check
+reads shape only, so a body of the right shape is reported`, `issue 313: known
+limit, an explicit-parameter key on a 112 or 113 bit curve`, and `issue 313: 1 MB
+of bodies that reach the explicit-parameter check is scanned in seconds`.
+
 **Enforced by:** `packages/core/src/utils/path-downgrade-ids.ts` no longer
 exports a docs vendor set and defines `LOCALE_PATH_DOWNGRADE_IDS`, the
 four rules a locale path may downgrade; `applyPathAwareSeverity`

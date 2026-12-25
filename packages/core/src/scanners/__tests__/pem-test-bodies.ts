@@ -142,7 +142,8 @@ const EXPLICIT_EC_PARAMS = {
 
 export type ExplicitCurve = keyof typeof EXPLICIT_EC_PARAMS;
 
-const derTlv = (tag: number, content: Buffer): Buffer => {
+/** One DER element with a definite length of up to two length bytes. */
+export const derTlv = (tag: number, content: Buffer): Buffer => {
   const n = content.length;
   const len = n < 0x80 ? Buffer.from([n]) : n < 0x100 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 0xff]);
   return Buffer.concat([Buffer.from([tag]), len, content]);
