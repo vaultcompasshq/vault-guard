@@ -1,6 +1,7 @@
 import { createPrivateKey, createPublicKey } from 'crypto';
 import { isPemHeaderWithoutBody } from '../../utils/placeholder';
 import { pemWrittenFormWork } from '../../utils/pem-written-forms';
+import { contentFingerprintForMatch, fingerprintForMatch } from '../../match-fingerprint';
 import { SecretScanner } from '../secret-scanner';
 import { derTlv, ecExplicitBody, ecP256Body, ed25519Body, ed448Body, randomBody, rsaBody, testBytes } from './pem-test-bodies';
 
@@ -221,6 +222,126 @@ describe('issue 313: the same syntax around something that is not a private key 
   });
 });
 
+describe('issue 313: a guard of the written-out reading, each pinned alone', () => {
+  const echoed = echo('"', 'key.pem');
+
+  it('the structure has to be the one the label names', () => {
+    // One complete key of each kind, under each label that names a structure.
+    const kinds: Array<[string, string]> = [
+      ['', RSA],
+      ['RSA ', KEYS[1][2]],
+      ['EC ', KEYS[3][2]],
+      ['ENCRYPTED ', encryptedBody(64)],
+      ['OPENSSH ', opensshBody(false)],
+    ];
+    const got: string[] = [];
+    for (const [label] of kinds) for (const [own, b64] of kinds) if (reported(echoed(label, fold(b64, 16), true))) got.push(`${label}holds ${own}`);
+    expect(got).toEqual(kinds.map(([label]) => `${label}holds ${label}`));
+  });
+
+  it('cipher blocks need both the Proc-Type and the DEK-Info line', () => {
+    const lines = fold(testBytes(608, 'issue-313-legacy').toString('base64'), 32);
+    const procType = 'Proc-Type: 4,ENCRYPTED';
+    const dekInfo = 'DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF';
+    expect(reported(echoed('RSA ', [procType, dekInfo, ...lines], true))).toBe(true);
+    expect(reported(echoed('RSA ', [procType, ...lines], true))).toBe(false);
+    expect(reported(echoed('RSA ', [dekInfo, ...lines], true))).toBe(false);
+  });
+
+  it('a body with no footer that a line of dots follows is an excerpt, as in its plain form', () => {
+    const lines = fold(ed25519Body(3), 32);
+    for (const make of [plain, echoed, comment('//'), comment('# '), block]) {
+      expect(reported(make('', lines, false))).toBe(true);
+      for (const dots of ['...', '. . .', '\u2026']) expect(reported(make('', [...lines, dots], false))).toBe(false);
+    }
+  });
+
+  it('a body that would be silent in its plain form is silent written out, at 40 columns and wider too: letters-only text behind the two RFC 1421 lines', () => {
+    const letters = (n: number, seed: string): string => Array.from(testBytes(n, seed), b => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'[b % 52]).join('');
+    const head = ['Proc-Type: 4,ENCRYPTED', 'DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF', ''];
+    // 88 bytes and 184 bytes, each a whole number of cipher blocks, that end in padding.
+    const bodies = [`${letters(118, 'issue-313-letters-a')}==`, `${letters(246, 'issue-313-letters-b')}==`];
+    // The peeling paths count a `//` leader as two base64 characters, so there the text is not letters only.
+    const forms = FORMS.filter(([form]) => !form.startsWith('a // leader'));
+    const wrong: string[] = [];
+    for (const b64 of bodies) {
+      for (const w of [16, 32, 40, 64, 76]) {
+        const lines = [...head, ...fold(b64, w)];
+        expect(reported(plain('RSA ', lines, true))).toBe(false);
+        for (const [form, make] of forms) if (reported(make('RSA ', lines, true))) wrong.push(`${form} at ${w}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('issue 313: the written-out reading only adds a finding, whatever else the scan reports there', () => {
+  const T = 'q7Zp2LxV9cRt4WmK8sYb';
+  const EC = fold(ecExplicitBody(1, 'prime256v1', 'sec1'), 16);
+  const ED = fold(ed25519Body(3), 64);
+  const echoLines = (first: string, lines: string[]): string => [first, ...lines.map(l => `echo "${l}" >> key.pem`)].join('\n') + '\n';
+  const rule = (regex: string, sev: string): Record<string, unknown> => ({ extra_patterns: [{ id: 'corp-echoed-key', regex, severity: sev }] });
+  const edEcho = echoLines(`echo "${HDR('')}" > k`, ED);
+
+  /** Name, scanner config, text, the first body line, the other rule that matches over the header. */
+  const CASES: Array<[string, Record<string, unknown>, string, string, string]> = [
+    ['a custom rule at high that starts inside the header', rule('BEGIN [A-Z ]{0,20}PRIVATE KEY', 'high'), edEcho, ED[0], 'corp-echoed-key'],
+    ['a custom rule at critical that starts inside the header', rule('BEGIN [A-Z ]{0,20}PRIVATE KEY', 'critical'), edEcho, ED[0], 'corp-echoed-key'],
+    ['a custom rule at low that starts inside the header', rule('BEGIN [A-Z ]{0,20}PRIVATE KEY', 'low'), edEcho, ED[0], 'corp-echoed-key'],
+    ['a custom rule at high that starts before the header', rule('echo .{0,40}PRIVATE KEY', 'high'), edEcho, ED[0], 'corp-echoed-key'],
+    ['a custom rule at critical that starts before the header', rule('echo .{0,40}PRIVATE KEY', 'critical'), edEcho, ED[0], 'corp-echoed-key'],
+    ['a custom rule at critical over the same span', rule('-----BEGIN PRIVATE KEY-----', 'critical'), edEcho, ED[0], 'corp-echoed-key'],
+    ['a generic secret glued to the header, echo lines', {}, echoLines(`echo "secret=${T}${HDR('EC ')}" > k`, EC), EC[0], 'secret-generic'],
+    ['a generic key glued to the header, // comments', {}, [`//api_key=${T}${HDR('EC ')}`, ...EC.map(l => `//${l}`)].join('\n') + '\n', EC[0], 'api-key-generic'],
+  ];
+  /** The same text with one body character that is not base64: no key, every offset unchanged. */
+  const withoutKey = (text: string, first: string): string => text.replace(first, `?${first.slice(1)}`);
+
+  it.each(CASES)('%s: the other finding stays as it is and the key is added', (_name, config, text, first, other) => {
+    const s = new SecretScanner(config);
+    const opts = { filePath: '/r/x.sh' };
+    const before = s.scanContent(withoutKey(text, first), opts);
+    const after = s.scanContent(text, opts);
+    expect(before.map(m => m.type)).toEqual([other]);
+    // Rule, severity, span, value and digest, in the same order.
+    expect(after.filter(m => m.type !== 'ssh-private-key')).toEqual(before);
+    expect(after.filter(m => m.type === 'ssh-private-key').map(m => m.severity)).toEqual(['critical']);
+    expect(after.map(m => m.offset)).toEqual(after.map(m => m.offset).sort((a, b) => a - b));
+    // Both fingerprints.
+    const kept = after.find(m => m.type === other)!;
+    expect(fingerprintForMatch('/r', '/r/x.sh', kept)).toBe(fingerprintForMatch('/r', '/r/x.sh', before[0]));
+    expect(contentFingerprintForMatch('/r', '/r/x.sh', kept)).toBe(contentFingerprintForMatch('/r', '/r/x.sh', before[0]));
+    // Merging the matches once more changes nothing, and nothing of the marker is in the output.
+    expect(s.mergeChunkedMatches(after)).toEqual(after);
+    expect(JSON.parse(JSON.stringify(after.find(m => m.type === 'ssh-private-key')))).toEqual({
+      type: 'ssh-private-key', value: expect.any(String), line: 1, column: expect.any(Number), offset: expect.any(Number), matchLength: expect.any(Number), severity: 'critical',
+    });
+  });
+
+  it.each(CASES)('%s: under an ignore directive both are counted as hidden', (_name, config, text, first) => {
+    const s = new SecretScanner(config);
+    const hidden = (t: string): number => {
+      const ignoreHits = { count: 0, lines: [] as number[] };
+      expect(s.scanContent(`# vault-guard: ignore-next-line\n${t}`, { filePath: '/r/x.sh', ignoreHits })).toEqual([]);
+      return ignoreHits.count;
+    };
+    expect(hidden(withoutKey(text, first))).toBe(1);
+    expect(hidden(text)).toBe(2);
+  });
+
+  it('eight such keys in one column change nothing about how the other findings are grouped', () => {
+    // In a delimited copy, group slots are given once one rule has five matches; the added ones do not count.
+    const reference = (i: number): string => `${HDR('')}${`&#10;${fold(ed25519Body(i + 1), 32).join('&#10;')}`}`;
+    const text = ['id,key,note', ...Array.from({ length: 30 }, (_, i) => `${i},"${i < 8 ? reference(i) : 'none'}",api_key=${i < 3 ? `${T}${i}` : 'none'}`)].join('\n') + '\n';
+    const broken = text.replace(/&#10;M/g, '&#10;?');
+    const before = scanner.scanContent(broken, { filePath: '/r/x.csv' });
+    const after = scanner.scanContent(text, { filePath: '/r/x.csv' });
+    expect(before).toHaveLength(3);
+    expect(after.filter(m => m.type === 'ssh-private-key')).toHaveLength(8);
+    expect(after.filter(m => m.type !== 'ssh-private-key')).toEqual(before);
+  });
+});
+
 describe('issue 313: reading the written-out forms costs time linear in the input', () => {
   const HEADER = HDR('EC ');
   const filled = (unit: string, size: number): string => unit.repeat(Math.ceil(size / unit.length));
@@ -263,6 +384,16 @@ describe('issue 313: reading the written-out forms costs time linear in the inpu
     expect(Date.now() - t0).toBeLessThan(8000);
     // The input got past the older paths: the forms were read.
     expect(pemWrittenFormWork.lines).toBeGreaterThan(0);
+  }, 60_000);
+
+  // The same inputs by count, which no slow or fast machine changes: a region is
+  // searched once for its end, each of its lines read once, and what closes a
+  // literal looked at once.
+  it.each(INPUTS)('%s: no more than three characters walked for each one of the input', (_name, text) => {
+    pemWrittenFormWork.chars = 0;
+    expect(reported(text)).toBe(false);
+    expect(pemWrittenFormWork.chars).toBeGreaterThan(0);
+    expect(pemWrittenFormWork.chars).toBeLessThanOrEqual(3 * text.length);
   }, 60_000);
 
   // The work is counted, as in the cost test of the second path: a header that is a

@@ -34,6 +34,21 @@ export interface WrittenBody {
   legacy: boolean;
 }
 
+/**
+ * @internal The work done here since the counters were last zeroed: lines read,
+ * and characters walked (a region searched for its end, each line read, and what
+ * closes a literal). Read by the cost tests; not part of the package API.
+ */
+export const pemWrittenFormWork = { lines: 0, chars: 0 };
+
+/**
+ * Set on a match that is there only because of this reading (issue 313), in the
+ * process only: symbol-keyed, so no output format writes it, and carried through
+ * object spreads. The overlap step sets such a match beside the others and never
+ * lets it take the place of one (`deduplicateTracked` in `secret-scanner.ts`).
+ */
+export const WRITTEN_FORM: unique symbol = Symbol('vault-guard.writtenForm');
+
 /** The content of one line: base64 (or nothing), an RFC 1421 header line, or null when the line does not have the form. */
 type LineReader = (line: string, last: boolean) => string | null;
 
@@ -54,6 +69,7 @@ const AFTER_LITERAL = new Set([' ', '\t', '+', ',', ';', ')', ']', '}', '\\']);
 const isSpace = (c: string | undefined): boolean => c === ' ' || c === '\t';
 
 function onlyAfterLiteral(s: string): boolean {
+  pemWrittenFormWork.chars += s.length;
   for (const c of s) if (!AFTER_LITERAL.has(c)) return false;
   return true;
 }
@@ -121,15 +137,13 @@ function readerFor(rest: string, firstLine: string): LineReader | null {
  */
 const WRITTEN_REGION_CAP = 32768;
 
-/** @internal The lines read here since the counter was last zeroed. Read by the cost test; not part of the package API. */
-export const pemWrittenFormWork = { lines: 0 };
-
 /** The body written out after the header that ends at `headerEndOffset`, read exactly, or null when it is in none of the forms. */
 export function readWrittenBody(content: string, headerEndOffset: number): WrittenBody | null {
   let region = content.slice(headerEndOffset, headerEndOffset + WRITTEN_REGION_CAP);
   const stop = /-----(END|BEGIN) /.exec(region);
   const footer = stop !== null && stop[1] === 'END';
   if (stop !== null) region = region.slice(0, stop.index);
+  pemWrittenFormWork.chars += region.length;
   if (region.startsWith('&#')) return readEntityJoined(region, footer);
   let at = region.indexOf('\n');
   if (at < 0) return null;
@@ -146,6 +160,7 @@ export function readWrittenBody(content: string, headerEndOffset: number): Writt
     const next = region.indexOf('\n', at + 1);
     const end = next < 0 ? region.length : next;
     const line = region.slice(at + 1, end).trim();
+    pemWrittenFormWork.chars += end - at;
     at = end;
     pemWrittenFormWork.lines++;
     if (line === '') {
@@ -189,6 +204,7 @@ function readEntityJoined(region: string, footer: boolean): WrittenBody | null {
   let padded = false;
   for (const piece of (end < 0 ? region : region.slice(0, end)).split(NEWLINE_REFERENCE)) {
     pemWrittenFormWork.lines++;
+    pemWrittenFormWork.chars += piece.length;
     const content = piece.trim();
     if (content === '') continue;
     if (!BASE64_LINE.test(content) || (padded && content[0] !== '=')) return null;

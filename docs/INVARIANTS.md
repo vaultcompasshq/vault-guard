@@ -749,21 +749,34 @@ mixed-case base64-looking token right after a header counts as a body.
 are all behind one comment leader (`//`, `#` or `*`, with or without a space),
 each a string literal, each written by its own `echo "..." >> file`, or joined by
 `&#10;` or another newline character reference. The reading takes what is between
-the syntax and nothing else, and it can only add a finding. The lines must decode to
-a complete private key for the header's label (`isCompleteKeyStructure`), or
-stand behind the `Proc-Type` and `DEK-Info` lines of a legacy encrypted key and
-be whole cipher blocks, and must also pass what the same lines have to pass in
-their plain form. So a public key, a certificate, an image, a hash list, an
-excerpt or random base64 written the same way is not reported by it. A file of
-many headers costs time linear in its size, because a reading stops at the next
-armor marker, and a header that is a label costs a look at one line. A body
-folded under 14 columns without an END footer is declined, as in the plain form.
+the syntax and nothing else. The lines must decode to a complete private key for
+the header's label (`isCompleteKeyStructure`), and must also pass what the same
+lines have to pass in their plain form. So a public key, a certificate, an image,
+a hash list, an excerpt or random base64 written the same way is not reported by
+it. Behind both the `Proc-Type` and the `DEK-Info` line of a legacy encrypted key
+the bytes are ciphertext and have no structure to check: there the lines must be
+whole cipher blocks, and the reading reports what the plain form reports for the
+same lines, no more. A file of many headers costs time linear in its size,
+because a reading stops at the next armor marker, and a header that is a label
+costs a look at one line. A body folded under 14 columns without an END footer is
+declined, as in the plain form.
+
+**The reading only adds a finding to a scan.** A match found only by it is marked
+in the process (`WRITTEN_FORM`, never written out), and the overlap step
+(`deduplicateTracked`, `packages/core/src/scanners/secret-scanner.ts`) resolves
+the other matches as if it were not there, then sets it beside them. Every other
+match keeps its rule, severity, span, fingerprints, group and order, a custom
+rule on the header's own characters included, so the exit status cannot drop.
 
 **Enforced by:** `pem-body-written-forms.test.ts` (core): `issue 313: a key
 written out line by line is reported as the same key is in its plain form`,
 `issue 313: a last line of one character is part of the body`, `issue 313: the
-same syntax around something that is not a private key stays silent`, and `issue
-313: reading the written-out forms costs time linear in the input`.
+same syntax around something that is not a private key stays silent`, `issue 313:
+a guard of the written-out reading, each pinned alone`, `issue 313: the
+written-out reading only adds a finding, whatever else the scan reports there`,
+and `issue 313: reading the written-out forms costs time linear in the input`.
+`fail-on.test.ts` (cli): `a custom rule at %s on the header of a key written out
+by echo lines still fails the gate in a test tree`.
 
 **The explicit-parameter check reads shape only, by decision** (issue 313). A
 body folded under 40 columns that repeats itself is declined as filler, except

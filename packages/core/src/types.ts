@@ -1,4 +1,5 @@
 import type { MATCH_VALUE, MatchValue } from './value-digest';
+import type { WRITTEN_FORM } from './utils/pem-written-forms';
 
 export interface SecretMatch {
   /** Pattern id (e.g. "anthropic", "aws-access"). */
@@ -53,6 +54,8 @@ export interface SecretMatch {
    * nothing that decides a severity or the exit does.
    */
   groupSlot?: GroupSlot;
+  /** In-process marker of the overlap step, see `WRITTEN_FORM`. Never written out. */
+  [WRITTEN_FORM]?: true;
 }
 
 /** Why a match was demoted. See {@link SecretMatch.demotion}. */
