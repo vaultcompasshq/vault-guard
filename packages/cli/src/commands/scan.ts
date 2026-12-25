@@ -1025,7 +1025,8 @@ export async function scanCommand(
           `Content fingerprints capped: ${contentKeys.overCap} value-bearing finding(s) beyond the first ` +
             `${contentKeys.cap} distinct derivations got none; they are still reported and no vg-fp-v3 baseline entry can hide them in this run.` +
             (files > 0
-              ? ` ${files} file(s) with a marker-only finding got no file digest, so no vg-fd-v2 baseline entry can hide the findings in them either.`
+              ? ` ${files} file(s) with a marker-only finding got no file digest, so no vg-fd-v2 baseline entry can hide the findings in them either.` +
+                ' A finding hidden by an entry in the old plain SHA-256 form is not counted.'
               : ''),
         ),
       );

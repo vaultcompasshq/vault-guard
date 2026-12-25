@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The text report says how to record a reviewed test value (issue 314). A provider-format rule such as `gcp-api-key` keeps its severity in a test path, so a made-up key in a redaction test blocks. When at least one such finding blocks, one line under the findings gives their count, says to first confirm the value is not a live key (and to rotate, not record, one that ever was), then gives the command (`vault-guard baseline <file> --write --include-critical`), the file it writes (`.vault-guard.baseline.json`), and that a pull-request run reads that file from the base ref only. The line is printed once per report, never for a finding outside a test path, a generic rule, a rule from `extra_patterns` or a finding that does not block. JSON, SARIF, severities and exit codes are unchanged.
 - The CI gate pin and the vault-guard devDependency move to vault-guard 1.15.5, and the Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.15.5 commit. The conductor, dep-guard and intent-guard pins are unchanged.
 
+### Fixed
+
+- `fingerprint.cap_exceeded` no longer counts a file whose finding a baseline entry in the old plain SHA-256 `file_digest` form suppressed (issue 284). Such an entry needs no slow digest, yet past the derivation cap its file was counted in `file_digests` as one that got none. The number is now the files a baseline entry needed a digest of and did not get one for, and the diagnostic and the text line say so. A finding that an old-form entry still suppresses does not by itself count its file; an old-form entry whose file has changed since suppresses nothing, and past the cap its file is still counted. The old form is also compared first, so a file whose findings are all matched in that form costs one read and two fast hashes of its bytes, however many findings it has, and no slow derivation; it still takes its place in the 10,000 per run. Findings, severities, fingerprints, what a baseline suppresses and exit codes are unchanged.
+
 ## [1.15.5] - 2026-12-22
 
 A patch release, and a security release, with one fix (issue 283). The Windows

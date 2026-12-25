@@ -242,6 +242,8 @@ export class ContentKeyRun {
   private readonly memo = new Map<string, string>();
   private readonly refused = new Set<string>();
   private readonly refusedFiles = new Set<string>();
+  /** File copies holding a place in the cap (see {@link reserveFileDigest}). */
+  private readonly reservedFiles = new Set<string>();
   private derived = 0;
 
   constructor(readonly cap: number = CONTENT_KEY_DERIVATION_CAP) {}
@@ -255,7 +257,11 @@ export class ContentKeyRun {
     return this.refused.size;
   }
 
-  /** Distinct files this run refused a whole-file digest because of the cap. */
+  /**
+   * Distinct files this run refused a whole-file digest because of the cap. A
+   * finding the baseline reader suppressed by an entry in the old form at the
+   * cap needed no digest, and does not count its file here.
+   */
   get overCapFileDigests(): number {
     return this.refusedFiles.size;
   }
@@ -265,7 +271,10 @@ export class ContentKeyRun {
     return this.refused.size > 0 || this.refusedFiles.size > 0;
   }
 
-  /** Distinct derivations performed (or claimed by a prime in progress). */
+  /**
+   * Places taken in the cap: distinct derivations performed, claimed by a
+   * prime in progress, or reserved without deriving ({@link reserveFileDigest}).
+   */
   get derivations(): number {
     return this.derived;
   }
@@ -296,10 +305,31 @@ export class ContentKeyRun {
     const k = `file\0${relPath}\0${processBytesDigest(bytes)}`;
     const hit = this.memo.get(k);
     if (hit !== undefined) return hit;
-    if (!this.claim(k, this.refusedFiles)) return undefined;
+    if (!this.reservedFiles.has(k) && !this.claim(k, this.refusedFiles)) return undefined;
     const out = fileDigestV2(relPath, bytes);
     this.memo.set(k, out);
     return out;
+  }
+
+  /**
+   * @internal For {@link applyBaseline} only; not part of the package API.
+   *
+   * Take the place in the cap that {@link fileDigest} would take for this copy
+   * of a file, without deriving anything. False when the cap leaves no place;
+   * that is not recorded as a refusal, since the caller has another way to
+   * match. A later {@link fileDigest} for the same copy takes no second place.
+   *
+   * For the baseline reader's old-form entries: the place is kept so that
+   * which other files get a digest, and so which findings are suppressed,
+   * does not depend on the form an entry is in.
+   */
+  reserveFileDigest(relPath: string, bytes: Buffer): boolean {
+    const k = `file\0${relPath}\0${processBytesDigest(bytes)}`;
+    if (this.memo.has(k) || this.reservedFiles.has(k)) return true;
+    if (this.derived >= this.cap) return false;
+    this.derived++;
+    this.reservedFiles.add(k);
+    return true;
   }
 
   /** The key, derived on demand within the cap; undefined past it. */
