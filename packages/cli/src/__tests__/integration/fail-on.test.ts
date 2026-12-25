@@ -1,4 +1,5 @@
 import { spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -66,6 +67,29 @@ describe('CLI --fail-on gate', () => {
     const out = JSON.parse(proc.stdout.trim());
 
     expect(out.run.blocking_matches).toBeGreaterThan(0);
+    expect(proc.status).toBe(1);
+  });
+
+  // Issue 313. In a test tree the key's own finding is lowered to `low`; a custom
+  // rule on the same header is not, and still fails the gate.
+  it.each(['high', 'critical'])('a custom rule at %s on the header of a key written out by echo lines still fails the gate in a test tree', severity => {
+    // An Ed25519 PKCS8 shape around a seed made of a hash, not a key in use.
+    const seed = createHash('sha256').update('issue-313-fail-on').digest();
+    const body = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]).toString('base64');
+    fs.writeFileSync(
+      path.join(workdir, '.vault-guard.json'),
+      JSON.stringify({ fail_on: 'medium', extra_patterns: [{ id: 'corp-echoed-key', regex: 'BEGIN [A-Z ]{0,20}PRIVATE KEY', severity }] }),
+    );
+    fs.mkdirSync(path.join(workdir, '__tests__'));
+    fs.writeFileSync(path.join(workdir, '__tests__', 'setup.sh'), `echo "${'-----BEGIN'} PRIVATE KEY-----" > key.pem\necho "${body}" >> key.pem\n`);
+
+    const proc = run(['scan', '.', '--format', 'json']);
+    const out = JSON.parse(proc.stdout.trim());
+    const matches = (out.results as Array<{ file: string; matches: Array<Record<string, unknown>> }>).filter(r => r.file.endsWith('setup.sh')).flatMap(r => r.matches);
+
+    expect(matches.map(m => `${m.type}/${m.severity}`).sort()).toEqual([`corp-echoed-key/${severity}`, 'ssh-private-key/low']);
+    expect(Object.keys(matches[0]).sort()).toEqual(Object.keys(matches[1]).sort());
+    expect(out.run.blocking_matches).toBe(1);
     expect(proc.status).toBe(1);
   });
 

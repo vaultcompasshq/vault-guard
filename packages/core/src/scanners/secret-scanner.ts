@@ -12,7 +12,8 @@ import {
 } from '../utils/data-shape';
 import { VaultGuardConfig } from '../config';
 import { shannonEntropy, DEFAULT_ENTROPY_THRESHOLD } from '../utils/entropy';
-import { isPlaceholderSecret, isNonSecretConnectionString, isSampleJwt, isRedactedTemplateValue, isEnvVarNameToken, isCodeIdentifierReference, isPasswordHash, isPemHeaderWithoutBody, isSequentialRunPlaceholder, isShortDockerPatExample } from '../utils/placeholder';
+import { isPlaceholderSecret, isNonSecretConnectionString, isSampleJwt, isRedactedTemplateValue, isEnvVarNameToken, isCodeIdentifierReference, isPasswordHash, pemBodyAfter, isSequentialRunPlaceholder, isShortDockerPatExample } from '../utils/placeholder';
+import { WRITTEN_FORM } from '../utils/pem-written-forms';
 import { applyPathAwareSeverity } from '../utils/path-severity';
 import { contextPathFor } from '../utils/path-parts';
 import { decodeTextBuffer } from '../utils/text-decode';
@@ -706,12 +707,10 @@ export class SecretScanner {
 
         // A bare PEM header with no key material after it is a UI label or an
         // input placeholder, not a leaked key.
-        if (
-          type === 'ssh-private-key' &&
-          isPemHeaderWithoutBody(content, match.index + fullMatch.length)
-        ) {
-          continue;
-        }
+        const pemBody = type === 'ssh-private-key' ? pemBodyAfter(content, match.index + fullMatch.length) : undefined;
+        if (pemBody === 'none') continue;
+        // A key found only by its written-out form never displaces another match (issue 313).
+        const beside = pemBody === 'written' ? { [WRITTEN_FORM]: true as const } : undefined;
 
         // Suppress unquoted assignments whose "value" is actually a function
         // call -- e.g. `csrf_secret = _add_new_csrf_cookie(request)`. The value
@@ -769,6 +768,7 @@ export class SecretScanner {
               offset: match.index,
               matchLength: fullMatch.length,
               severity,
+              ...beside,
             });
           }
           continue;
@@ -788,6 +788,7 @@ export class SecretScanner {
           // fingerprint is derived lazily (value-digest.ts). Neither is
           // written out as is.
           ...(valueBearing ? valueFields(fullMatch) : {}),
+          ...beside,
         });
       }
     }
@@ -865,7 +866,8 @@ export class SecretScanner {
       const record = m.severity === 'low' ? undefined : demotable(m);
       if (record === undefined) {
         out.push(m);
-        notDemoted.push(m);
+        // A match set beside the others keeps none of them from being restored.
+        if (!m[WRITTEN_FORM]) notDemoted.push(m);
         return;
       }
       changed = true;
@@ -896,6 +898,8 @@ export class SecretScanner {
     const perRule = new Map<string, number>();
     let enough = false;
     for (const m of matches) {
+      // Not counted and given no slot, so the groups of the other matches are theirs alone.
+      if (m[WRITTEN_FORM]) continue;
       const n = (perRule.get(m.type) ?? 0) + 1;
       perRule.set(m.type, n);
       if (n >= GROUP_MIN) enough = true;
@@ -904,6 +908,7 @@ export class SecretScanner {
     const shape = dataShape(content);
     if (!hasSlots(shape)) return matches;
     return matches.map(m => {
+      if (m[WRITTEN_FORM]) return m;
       const slot = groupSlot(shape, content, m);
       return slot === undefined ? m : { ...m, groupSlot: slot };
     });
@@ -1039,9 +1044,21 @@ export class SecretScanner {
    * {@link deduplicateMatches}, also returning, for each kept match (same
    * index), every match it displaced, directly or through a match it
    * displaced in turn. The kept list is exactly what the plain dedupe keeps.
+   *
+   * A match marked {@link WRITTEN_FORM} (issue 313) takes no part in the
+   * overlap: the others are resolved as if it were not there, and it is then
+   * set among them by offset, after a match that starts at the same place.
    */
   private deduplicateTracked(matches: SecretMatch[]): { kept: SecretMatch[]; displaced: SecretMatch[][] } {
     if (matches.length <= 1) return { kept: matches, displaced: matches.map(() => []) };
+
+    const beside = matches.filter(m => m[WRITTEN_FORM]);
+    if (beside.length > 0) {
+      const { kept, displaced } = this.deduplicateTracked(matches.filter(m => !m[WRITTEN_FORM]));
+      const all = [...kept.map((m, i) => ({ m, lost: displaced[i] })), ...beside.map(m => ({ m, lost: [] as SecretMatch[] }))];
+      all.sort((a, b) => a.m.offset - b.m.offset || a.m.line - b.m.line);
+      return { kept: all.map(e => e.m), displaced: all.map(e => e.lost) };
+    }
 
     // Sort by start offset so we can do a linear sweep.
     const sorted = [...matches].sort((a, b) => a.offset - b.offset || a.line - b.line);

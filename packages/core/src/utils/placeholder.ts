@@ -21,6 +21,7 @@
  */
 
 import { isCompleteKeyStructure, isExplicitEcKey, pemKindBefore, type PemKind } from './pem-structure';
+import { readWrittenBody } from './pem-written-forms';
 
 /** Unambiguous placeholder markers -- applied to all patterns. */
 const STANDARD_MARKERS: readonly string[] = [
@@ -204,17 +205,66 @@ export function isPasswordHash(value: string): boolean {
  *    body). The cost: a real key of 64 to 127 characters with a stray omission
  *    line in it is not found by this path (1.13.4's rule still reports it when
  *    one line has 40 or more characters).
+ *
+ * A header both paths decline is read once more as a key written out line by
+ * line (see {@link isWrittenKey}, issue 313).
  */
 export function isPemHeaderWithoutBody(content: string, headerEndOffset: number): boolean {
+  return pemBodyAfter(content, headerEndOffset) === 'none';
+}
+
+/**
+ * What follows a PEM header: a `plain` body, one of the two paths described at
+ * {@link isPemHeaderWithoutBody}; a `written` one, found only by the reading of
+ * issue 313; or `none`.
+ */
+export function pemBodyAfter(content: string, headerEndOffset: number): 'plain' | 'written' | 'none' {
   // The header is declined only when BOTH paths decline it, so a key 1.13.4 reported
   // is reported whichever runs first. The order is a cost choice: 1.13.4 finds a
   // standard 64-column body on its first line, so it goes first; a body whose first
   // line is shorter than 40 columns is certain to need the second path, which can
   // then end the work (and skip the 1.13.4 scan) when it finds the body.
-  if (NARROW_FIRST_LINE.test(content.slice(headerEndOffset, headerEndOffset + 80))) {
-    return declinedByNewPath(content, headerEndOffset) && declinedBy1134(content, headerEndOffset);
-  }
-  return declinedBy1134(content, headerEndOffset) && declinedByNewPath(content, headerEndOffset);
+  const declined = NARROW_FIRST_LINE.test(content.slice(headerEndOffset, headerEndOffset + 80))
+    ? declinedByNewPath(content, headerEndOffset) && declinedBy1134(content, headerEndOffset)
+    : declinedBy1134(content, headerEndOffset) && declinedByNewPath(content, headerEndOffset);
+  if (!declined) return 'plain';
+  // Read last and only for a header both paths decline (issue 313). The scanner marks
+  // a match found only here, and the overlap step keeps every other match beside it,
+  // so a scan reports all it reported without this reading, and the added finding.
+  return isWrittenKey(content, headerEndOffset) ? 'written' : 'none';
+}
+
+/**
+ * Whether the body after the header is a private key written out line by line in
+ * comments, string literals or `echo` commands, or joined by newline character
+ * references (issue 313, see `pem-written-forms.ts`). Those lines are read
+ * exactly, so more is asked of them than of a plain body: they must decode to a
+ * complete private key for the header's label ({@link isCompleteKeyStructure}),
+ * and must also pass what a plain body of the same lines has to pass: 1.13.4's
+ * rule, asked of those lines as they stand in a plain body (the same function), or
+ * the second path's own tests.
+ *
+ * The body of a legacy encrypted key (`Proc-Type: 4,ENCRYPTED`) is ciphertext and
+ * decodes to no structure. Behind both of its RFC 1421 lines it is taken when it
+ * is a whole number of cipher blocks.
+ */
+function isWrittenKey(content: string, headerEndOffset: number): boolean {
+  const body = readWrittenBody(content, headerEndOffset);
+  if (body === null) return false;
+  const kind = pemKindBefore(content, headerEndOffset);
+  if (kind === null) return false;
+  const joined = body.lines.join('');
+  const complete = body.legacy ? isCipherBlocks(joined) : isCompleteKeyStructure(kind, joined);
+  if (!complete) return false;
+  if (!declinedBy1134(body.lines.join('\n'), 0)) return true;
+  return body.footer ? body.lines.length >= 2 && isBodySpan(body.lines, PEM_BODY_MIN, () => kind) : isUniformBody(body.lines, PEM_BODY_MIN, () => kind);
+}
+
+/** Whether a base64 body holds a whole number of 8-byte blocks, 64 bytes or more (the smallest legacy key, EC P-256, is 121). */
+function isCipherBlocks(b64: string): boolean {
+  const chars = b64.endsWith('==') ? b64.length - 2 : b64.endsWith('=') ? b64.length - 1 : b64.length;
+  const bytes = Math.floor((chars * 3) / 4);
+  return chars % 4 !== 1 && bytes >= 64 && bytes % 8 === 0;
 }
 
 /** A first line after the header that is base64 of 14 to 39 characters: a narrow fold. */
@@ -230,7 +280,7 @@ const NARROW_FIRST_LINE = /^\s*[A-Za-z0-9+/]{14,39}\s/;
  * the 1.13.4 scan when it finds the body): a key 1.13.4 reported is reported by
  * construction.
  */
-/** @internal exported for the superset property test only; not part of the package API. */
+/** @internal exported for the superset property test only; not part of the package API. Also asked of a written-out body (see {@link isWrittenKey}). */
 export function declinedBy1134(content: string, headerEndOffset: number): boolean {
   // Judge the text between this header and the END marker that closes it (or
   // the next BEGIN, or the cap when neither exists). A fixed 400-character
