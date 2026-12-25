@@ -115,8 +115,9 @@ function lineFrom(content: string, at: number): { line: string; next: number } {
  * capture letters, digits, `-` and `_` only, so the capture can be the first
  * part of a longer value; the part that was read says nothing about the rest.
  * `matchStart` is where the rule's match (the key) begins, `start` and `end`
- * bound the captured value. All of these have to hold, and anything not
- * understood is false, so the finding keeps its severity:
+ * bound the captured value. All of these have to hold, or the finding keeps its
+ * severity; the operators are the characters in {@link CONTINUES} and
+ * {@link CONTINUED} and no others:
  *
  * - key and value are on one line;
  * - a quoted value closes with the same quote, and after the value the line
@@ -124,7 +125,9 @@ function lineFrom(content: string, at: number): { line: string; next: number } {
  * - the next line that is not blank or a line comment does not start with a
  *   string or an operator, is not indented deeper than the key's line, and is
  *   not a list item at the key's indentation;
- * - the line before does not end in a backslash or an operator.
+ * - the line before, blank and comment lines aside, does not end in a backslash
+ *   or an operator. A comment line does not end in a backslash either;
+ * - there are at most 20 blank or comment lines between it and each of those.
  */
 export function standsAloneOnItsLine(content: string, matchStart: number, start: number, end: number): boolean {
   if (content.slice(matchStart, start).includes('\n')) return false;

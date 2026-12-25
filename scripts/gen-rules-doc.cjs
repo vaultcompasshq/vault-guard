@@ -137,9 +137,10 @@ function main() {
   lines.push(
     'The assignment also has to stand alone, or the severity is kept. Key and value are on one line; after the value ' +
       '(and its closing quote) the line holds only whitespace and the characters `,` `;` `)` `]` `}`, so no comment ' +
-      'and no second field; the next line that is not blank or a line comment does not start with a string or an ' +
-      'operator, is not indented deeper than the line of the key and is not a list item at its indentation; and the ' +
-      'line before does not end in a backslash or an operator. A field of a JSON object with another field on the ' +
+      'and no second field; the next line that is not blank or a line comment does not start with a string or one ' +
+      'of `+ . & | \\ % ? < ^ , ;`, is not indented deeper than the line of the key and does not start with `-` at its ' +
+      'indentation; and the line before, blank and comment lines aside, does not end in one of ' +
+      '`\\ + - * / % & | ^ < > = ? . ~ !`. A field of a JSON object with another field on the ' +
       'next line is therefore not lowered, because that line starts with a string.',
   );
   lines.push('');

@@ -1481,9 +1481,10 @@ The rule (issue 230): a match of the built-in `api-key-generic` or
   whitespace and `,` `;` `)` `]` `}`: no comment, no second field, no operator.
   The next line that is not blank or a line comment does not start with a
   string, a prefixed string or one of `+ . & | \ % ? < ^ , ;`, is not indented
-  deeper than the key's line, and is not a list item at its indentation. The
-  line before does not end in a backslash or an operator. Whatever this does not
-  recognise keeps its severity.
+  deeper than the key's line, and does not start with `-` at its indentation.
+  The line before that is not blank or a line comment does not end in one of
+  `\ + - * / % & | ^ < > = ? . ~ !`. Those two lists of characters are the whole
+  check on the lines around the value.
 
 It is a demotion like the one above: the rule id, the position and every
 fingerprint are unchanged, the finding stays in the text, JSON and SARIF with
