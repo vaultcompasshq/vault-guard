@@ -285,6 +285,9 @@ value be guessed at SHA-256 speed from a published key. A `vg-fp-v2` entry
 still matches for one minor release. See `packages/core/src/value-digest.ts`
 and the CHANGELOG.
 
+Note, 2026-12-24: that window was extended in 1.15.0. Old-form entries are
+honoured throughout 1.15.x and dropped no earlier than 1.16.0.
+
 - **`relpath`** is relative to the repository root inside git, and to the
   scan anchor outside it. A baseline written from a subdirectory therefore
   still matches a root scan.
