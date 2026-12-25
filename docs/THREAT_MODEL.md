@@ -105,6 +105,7 @@ Vault Guard does not, and will not, claim to defend against:
 | Git index, files on disk | A file the scanner cannot read, one over the 32 MiB limit, a tracked file missing on disk | Counted in `run.unscannable_files`; staged, directory and pull-request scans exit **2** and print no success line (see "Fail-closed behaviour"). |
 | File contents (matched) | Token-leak surface on output                        | `maskValue` reduces to 4-char prefix + length tag; SARIF message omits value. |
 | File contents (encoded media) | A demotion as a hiding place: a key planted inside a fake image payload to be lowered | A demotion needs every character of the match in the base64 alphabet, the match strictly inside a run of at least 1024 characters, and the run decoding to a binary format header (the declared one for a data: URI, otherwise PNG or JPEG only). It lowers to low, never removes, records the reason, and --fail-on low blocks on it. Nothing in the tree configures it. |
+| File contents (placeholder phrases) | The same, by words: a phrase such as `not-a-credential` put beside a real value to lower it | Only `api-key-generic` and `secret-generic`, only a phrase of a closed list, and only when the whole literal is plain words: a digit, a capital inside a word, a word of 20 letters or more, or anything after the captured part keeps the severity. The boundary: a secret made only of ordinary words that also holds a listed phrase is reported at low, with the reason. Nothing in the tree configures it. |
 
 #### What the binary skip guarantees, and its boundary
 

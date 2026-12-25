@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { valueFields } from '../value-digest';
-import { SecretMatch, type ContentDemotion } from '../types';
+import { SecretMatch, type ContentDemotion, type EncodedPayloadDemotion, type PlaceholderPhraseDemotion } from '../types';
 import {
   GROUP_MIN,
   RunIndex,
@@ -13,6 +13,7 @@ import {
 import { VaultGuardConfig } from '../config';
 import { shannonEntropy, DEFAULT_ENTROPY_THRESHOLD } from '../utils/entropy';
 import { isPlaceholderSecret, isNonSecretConnectionString, isSampleJwt, isRedactedTemplateValue, isEnvVarNameToken, isCodeIdentifierReference, isPasswordHash, isPemHeaderWithoutBody, isSequentialRunPlaceholder, isShortDockerPatExample } from '../utils/placeholder';
+import { literalEndsAt, readsAsPlaceholderPhrase } from '../utils/placeholder-phrase';
 import { applyPathAwareSeverity } from '../utils/path-severity';
 import { contextPathFor } from '../utils/path-parts';
 import { decodeTextBuffer } from '../utils/text-decode';
@@ -286,6 +287,13 @@ const BUILTIN_PATTERNS: ReadonlyMap<string, PatternEntry> = new Map([
  * context-anchored detectors are deliberately excluded.
  */
 const GENERIC_ASSIGNMENT_IDS = new Set(['secret-generic', 'api-key-generic', 'password-in-code']);
+
+/**
+ * The built-in rules whose match is lowered when its value says it is not a
+ * credential (issue 230). These two and no other: `password-in-code` captures
+ * what a person chose, and a provider-format value is a key whatever it spells.
+ */
+const PLACEHOLDER_PHRASE_IDS = new Set(['api-key-generic', 'secret-generic']);
 
 /**
  * Rules exempt from {@link isSequentialRunPlaceholder}.
@@ -826,10 +834,31 @@ export class SecretScanner {
   }
 
   /**
-   * The encoded-payload demotion (design 2026-10-17 data files, sections 3
-   * and 4). A match is lowered to `low`, with a record of why, only when
+   * The placeholder-phrase demotion of one match (issue 230): the rule is a
+   * built-in one of {@link PLACEHOLDER_PHRASE_IDS}, the captured value holds a
+   * listed phrase and nothing but words, and the literal ends where the
+   * capture does.
+   */
+  private placeholderPhraseDemotion(m: SecretMatch, content: string): Omit<PlaceholderPhraseDemotion, 'from'> | undefined {
+    if (!PLACEHOLDER_PHRASE_IDS.has(m.type) || this.extraPatternIds.has(m.type)) return undefined;
+    // Both rules end in their capture, `[a-zA-Z0-9_-]{20,}`, and the character
+    // before it (a quote, a space, `:` or `=`) is never in that class.
+    const end = m.offset + m.matchLength;
+    let start = end;
+    while (start > m.offset && /[a-zA-Z0-9_-]/.test(content[start - 1])) start--;
+    if (!readsAsPlaceholderPhrase(content.slice(start, end))) return undefined;
+    if (!literalEndsAt(content, end, content[start - 1] ?? '')) return undefined;
+    return { reason: 'placeholder-phrase' };
+  }
+
+  /**
+   * The two content demotions: the encoded payload (design 2026-10-17 data
+   * files, sections 3 and 4) and the placeholder phrase (issue 230). A match
+   * is lowered to `low`, with a record of why, only when
    * {@link encodedPayloadDemotion} confirms all four conditions on the bytes
-   * around it. A match already at `low` is left alone and carries no record.
+   * around it, or {@link placeholderPhraseDemotion} says its value denies
+   * being a credential. A match already at `low` is left alone and carries no
+   * record.
    *
    * When a demoted match had won an overlap in dedupe, every match it
    * displaced that would NOT itself be demoted is restored at its own
@@ -848,7 +877,11 @@ export class SecretScanner {
     if (matches.length === 0) return matches;
     let index: RunIndex | undefined;
     const runs = (): RunIndex => (index ??= new RunIndex(content));
-    const demotable = (m: SecretMatch): Omit<ContentDemotion, 'from'> | undefined => {
+    const demotable = (
+      m: SecretMatch,
+    ): Omit<EncodedPayloadDemotion, 'from'> | Omit<PlaceholderPhraseDemotion, 'from'> | undefined => {
+      const phrase = this.placeholderPhraseDemotion(m, content);
+      if (phrase !== undefined) return phrase;
       // The cheap form of C2 first, so a copy with no payload never sweeps.
       const before = m.offset - 1;
       const after = m.offset + m.matchLength;

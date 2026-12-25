@@ -24,6 +24,12 @@ Unlike the entropy gate this one applies to vendor-anchored patterns too, which 
 
 That safety argument holds only for machine-issued credentials. For anything a person types, a run is a WEAK secret rather than a fake one, and suppressing it destroys the finding instead of demoting it. Rules whose value is human-chosen are therefore exempt from this check and are gated by entropy alone: `password-in-code`, and the four connection-string rules (`postgresql-url`, `mysql-url`, `mongodb-url`, `redis-url`), whose secret is the password component of the DSN. `password-in-code` matters most here, because its minimum capture is 12 characters, the same as this check's minimum value length, so an ordinary weak password sat exactly on the boundary.
 
+## Values that say they are not a credential
+
+A finding of `api-key-generic` or `secret-generic` is reported at `low` instead of its own severity when its value says in words that it is not a credential, for example `leave-blank-this-key-is-not-needed` or `stated-openly-not-a-credential`. The finding stays in every report, with a `demotion` record whose reason is `placeholder-phrase`. The phrases are a closed list, `PLACEHOLDER_PHRASES` in `packages/core/src/utils/placeholder-phrase.ts` (`not a credential`, `not an api key`, `api key not needed`, `this key is not needed` and the like), and nothing in a repository changes it.
+
+The rest of the value has to be plain words too: a digit, a capital inside a word, a word of 20 letters or more, or random letters beside the phrase keep the severity, and so does a literal that goes on after the part the rule read. A value that is only a row of ordinary words keeps its severity, because a passphrase a person picks looks the same.
+
 ## Connection strings that are not reported
 
 The four connection-string rules skip a URL that looks like a sample rather than a deployment. `packages/core/src/utils/placeholder.ts` holds two marker lists, and they apply to different parts of the URL:

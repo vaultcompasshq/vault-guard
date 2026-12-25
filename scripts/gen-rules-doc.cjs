@@ -113,6 +113,25 @@ function main() {
       'exactly on the boundary.',
   );
   lines.push('');
+  // Written by hand from packages/core/src/utils/placeholder-phrase.ts; update it when that changes.
+  lines.push('## Values that say they are not a credential');
+  lines.push('');
+  lines.push(
+    'A finding of `api-key-generic` or `secret-generic` is reported at `low` instead of its own severity when ' +
+      'its value says in words that it is not a credential, for example `leave-blank-this-key-is-not-needed` or ' +
+      '`stated-openly-not-a-credential`. The finding stays in every report, with a `demotion` record whose reason is ' +
+      '`placeholder-phrase`. The phrases are a closed list, `PLACEHOLDER_PHRASES` in ' +
+      '`packages/core/src/utils/placeholder-phrase.ts` (`not a credential`, `not an api key`, `api key not needed`, ' +
+      '`this key is not needed` and the like), and nothing in a repository changes it.',
+  );
+  lines.push('');
+  lines.push(
+    'The rest of the value has to be plain words too: a digit, a capital inside a word, a word of 20 letters or ' +
+      'more, or random letters beside the phrase keep the severity, and so does a literal that goes on after the part ' +
+      'the rule read. A value that is only a row of ordinary words keeps its severity, because a passphrase a person ' +
+      'picks looks the same.',
+  );
+  lines.push('');
   // Written by hand from isNonSecretConnectionString and isPlaceholderSecret in
   // packages/core/src/utils/placeholder.ts; update it when those change.
   lines.push('## Connection strings that are not reported');

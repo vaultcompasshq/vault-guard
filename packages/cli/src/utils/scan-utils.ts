@@ -1379,7 +1379,7 @@ export function displayScanResults(
           .filter(i => formed.memberOf[fi][i] === group)
           .map(i => matches[i])
           .sort((a, b) => a.line - b.line || a.column - b.column)[0];
-        console.log(findingLine(relativePath, first, bothCopies) + chalk.gray(groupPhrase(group)));
+        console.log(findingLine(relativePath, first, bothCopies) + chalk.gray(groupPhrase(group, first)));
         return;
       }
       const reason = match.demotion ? chalk.gray(`  (${demotionText(match.demotion)})`) : '';
@@ -1388,10 +1388,19 @@ export function displayScanResults(
   });
 
   console.log('');
-  if (counts.demoted_matches > 0) {
+  const phraseDemoted = counts.demoted_by_reason['placeholder-phrase'];
+  const mediaDemoted = counts.demoted_matches - phraseDemoted;
+  if (mediaDemoted > 0) {
     console.log(
       chalk.gray(
-        `${counts.demoted_matches} finding(s) were demoted to low because they sit inside encoded media; --fail-on low blocks on them.`,
+        `${mediaDemoted} finding(s) were demoted to low because they sit inside encoded media; --fail-on low blocks on them.`,
+      ),
+    );
+  }
+  if (phraseDemoted > 0) {
+    console.log(
+      chalk.gray(
+        `${phraseDemoted} finding(s) were demoted to low because the value reads as a placeholder phrase; --fail-on low blocks on them.`,
       ),
     );
   }
@@ -1437,14 +1446,20 @@ function findingLine(relativePath: string, match: ScanResult['matches'][number],
   return `  ${emoji} ${chalk.cyan(location)}  ${severityColor(match.severity)}  ${chalk.white(match.type)}  ${chalk.gray(match.value)}${label}`;
 }
 
-/** What a group line adds after its first member (section 8.1). */
-function groupPhrase(g: MatchGroup): string {
+/**
+ * What a group line adds after its first member (section 8.1). The members of
+ * a demoted group share the reason of `first`: the group is of one rule, and
+ * the two demotions never reach the same rule (a match of the two generic
+ * rules holds its `:` or `=`, which no base64 run does).
+ */
+function groupPhrase(g: MatchGroup, first: ScanResult['matches'][number]): string {
   const where =
     g.basis === 'column'
       ? `in column ${(g.column ?? 0) + 1} of this delimited file`
       : `on lines over ${LONG_LINE} characters`;
   const lines = g.first.map(f => String(f.line)).join(', ') + (g.members > g.first.length ? ', ...' : '');
-  const demoted = g.demoted ? ', each demoted to low because it sits inside encoded media' : '';
+  const why = first.demotion?.reason === 'placeholder-phrase' ? 'the value reads as a placeholder phrase' : 'it sits inside encoded media';
+  const demoted = g.demoted ? `, each demoted to low because ${why}` : '';
   return (
     `  and ${g.members - 1} more ${where} ` +
     `(${g.members} matches, ${g.distinct_values} distinct value${g.distinct_values === 1 ? '' : 's'}; lines ${lines})${demoted}`

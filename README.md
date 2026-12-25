@@ -949,7 +949,10 @@ present, zero included:
   they sit inside encoded media. Each such match carries a `demotion` record
   (`from`, `reason`, `family`, `format`, `media_type` for a `data:` URI, and
   `run_length`); its `severity` is already the demoted one, so the gate and
-  `blocking_matches` read it as they read any other.
+  `blocking_matches` read it as they read any other. A later release adds a third
+  reason and key, `placeholder-phrase`: an `api-key-generic` or `secret-generic`
+  value that says in words that it is not a credential (see `docs/RULES.md`). Its
+  record has `from` and `reason` only.
 - `run.match_groups` and `run.grouped_matches`: groups formed in data files,
   and the matches in them. A member keeps its own entry in `results[].matches[]`
   and gains `group_id`; the file gains `results[].groups`. Grouping is
