@@ -11,6 +11,7 @@
     "test:windows": "pnpm --filter @vaultcompass/vault-guard-core test -- --testPathIgnorePatterns=pre-commit-hook && pnpm --filter @vaultcompass/vault-guard test -- --testPathIgnorePatterns=integration --testPathIgnorePatterns=__tests__.action",
     "gen:rules-doc": "node scripts/gen-rules-doc.cjs",
     "lint": "eslint .",
+    "lint:commits": "node scripts/check-private-names.cjs --commits origin/main..HEAD",
     "check:pack": "node scripts/check-pack.cjs",
     "check:private-names": "node scripts/check-private-names.cjs",
     "redos:sweep": "node scripts/redos-sweep.cjs",
