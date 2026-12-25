@@ -680,6 +680,8 @@ function withContentKeys(results: FileScanResult[], opts: FormatOptions, fpCwd: 
  * What it says about the baseline is exact: no entry in a slow form
  * (`vg-fp-v3`, `vg-fd-v2`) can match them. An entry in an old form is matched
  * without a slow derivation and still can, for the compatibility release.
+ * `file_digests` counts the files a baseline entry needed a digest of and did
+ * not get one for; a finding an old-form entry suppressed is not among them.
  */
 export function contentKeyCapDiagnostic(keys: ContentKeyRun): Diagnostic {
   const files = keys.overCapFileDigests;
@@ -696,8 +698,9 @@ export function contentKeyCapDiagnostic(keys: ContentKeyRun): Diagnostic {
         'count toward the exit; their only published key is the positional fingerprint, and no vg-fp-v3 baseline ' +
         'entry can suppress them in this run.' +
         (files > 0
-          ? ` ${files} file(s) with a marker-only finding were given no file digest for the same reason, so no ` +
-            'vg-fd-v2 baseline entry can suppress the findings in them in this run.'
+          ? ` ${files} file(s) with a marker-only finding were given no file digest because of the same limit, so no ` +
+            'vg-fd-v2 baseline entry can suppress the findings in them in this run. A finding suppressed by an ' +
+            'entry in the old plain SHA-256 form needs no file digest and is not counted.'
           : ''),
     },
   };

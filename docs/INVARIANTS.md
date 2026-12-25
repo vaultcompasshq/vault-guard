@@ -2083,6 +2083,17 @@ cannot match, the finding is reported, and `fingerprint.cap_exceeded`
 counts the files (`ctx.file_digests`); the writer writes nothing and exits
 2.
 
+The reader compares the old form (one SHA-256, see the next paragraph)
+first. When every entry that could suppress the finding holds it, nothing
+slow is derived, but the file still takes its place in the cap
+(`ContentKeyRun.reserveFileDigest`): giving the place back would let a later
+file get a digest it was refused before, so which findings are suppressed
+would depend on the form of other files' entries. When entries of both forms
+match one finding, the new one is used up first, as before. A finding an
+old-form entry suppressed at the cap does not count its file in
+`ctx.file_digests`, so a baseline holding only the old form raises no
+`fingerprint.cap_exceeded` for its file digests (issue 284).
+
 Compatibility is the `vg-fp-v2` treatment, for the same window (throughout
 1.15.x, dropped no earlier than 1.16.0):
 an entry holding the plain SHA-256 still suppresses its finding under the
@@ -2113,6 +2124,13 @@ counted against the run cap`, `past the cap an entry in the new form cannot
 suppress, the finding is still reported, and the diagnostic counts the
 file`, `a plain SHA-256 file_digest entry suppresses a finding whose file
 the cap refused a slow digest`);
+`packages/core/src/__tests__/baseline-file-digest-forms.test.ts`
+(`suppresses the recorded findings`, a table of old, new, stale and mixed
+entries at caps below, at and above the number of files, whose values were
+recorded from the reader that derived the new form first; `uses up the
+recorded entry when both forms match`; `counts only files left without a
+digest they needed`; `derives nothing for a file whose entries all hold the
+old form`);
 `packages/cli/src/__tests__/integration/baseline-entries.test.ts` (`baseline
 --write writes the slow form, never the SHA-256 of the file, and the next
 scan matches it`, `an entry holding the old plain digest still suppresses,
@@ -2123,7 +2141,10 @@ works after a full write`, `--trust-base: a head cannot supply an entry for
 its own file, in the old form or the new`, `--trust-base: an old-form entry
 on the base still suppresses, with the notice`);
 `content-key-cap-wiring.test.ts` (`baseline --write refuses the same way
-when the file digests of marker-only findings would exceed the cap`);
+when the file digests of marker-only findings would exceed the cap`, `a
+baseline of old-form file digests past the cap suppresses them all and
+raises no fingerprint.cap_exceeded`, `in a mixed baseline the capped line
+and the diagnostic count only the files that needed a digest`);
 `blob-content-source.test.ts` (U9 and U10, which now expect the slow digest
 over the blob's bytes). Mutations, 2026-12-08: `ContentKeyRun.fileDigest`
 returning the plain SHA-256 turned 4 red in `value-digest.test.ts`; the

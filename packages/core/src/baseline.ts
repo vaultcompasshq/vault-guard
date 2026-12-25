@@ -356,11 +356,14 @@ export function fileDigest(
  * `vg-fp-v3` entry suppresses is looked up again by the `vg-fp-v2` key an
  * older release would have written for it, computed here in-process and
  * never written out, under the same count and severity rules. Likewise a
- * header-only match that no `vg-fd-v2` entry suppresses is tried against the
- * plain SHA-256 of the file's bytes, the `file_digest` an older release
- * wrote. Each match suppressed either way is counted in `legacySuppressed`
- * (and the second kind also in `legacyFileDigestSuppressed`), so the run can
- * say the baseline should be regenerated with `vault-guard baseline --write`.
+ * header-only match that no `vg-fd-v2` entry suppresses is suppressed by an
+ * entry holding the plain SHA-256 of the file's bytes, the `file_digest` an
+ * older release wrote. That form is compared first, and when every usable
+ * entry at the finding's position holds it the slow digest is not derived; the
+ * file still takes its place in the run's cap. Each match suppressed either
+ * way is counted in `legacySuppressed` (and the second kind also in
+ * `legacyFileDigestSuppressed`), so the run can say the baseline should be
+ * regenerated with `vault-guard baseline --write`.
  *
  * Neither old form is a slow derivation, so the run's cap does not apply to
  * it: a finding the cap refused a slow key can still be matched by an entry
@@ -421,6 +424,13 @@ export function applyBaseline(
     }
     return legacyDigests.get(k) ?? null;
   };
+  // A file matched in the old form takes its place in the run's cap without
+  // the derivation. If it did not, whether a later file gets a digest, and so
+  // whether its finding is suppressed, would depend on this file's form.
+  const reserveDigest = (file: string, m: SecretMatch): boolean => {
+    const bytes = bytesOf(file, m);
+    return bytes !== null && contentKeys.reserveFileDigest(contentRelPath(file, ctx.contentRoot), bytes);
+  };
 
   let suppressed = 0;
   let legacySuppressed = 0;
@@ -430,34 +440,46 @@ export function applyBaseline(
     const kept: SecretMatch[] = [];
     for (const m of r.matches) {
       const valueBearing = ctx.isValueBearing(m.type);
-      const slotFor = (
-        key: string | undefined,
-        fileDigestNow: (file: string, m: SecretMatch) => string | null = digestOf,
-      ) =>
-        (key === undefined ? undefined : byKey.get(key))?.find(
+      // The entries under a key whose count and severity let them suppress m.
+      const usable = (key: string | undefined) =>
+        ((key === undefined ? undefined : byKey.get(key)) ?? []).filter(
           c =>
             c.left > 0 &&
             c.entry.severity !== null &&
-            SEVERITY_RANK[m.severity] <= SEVERITY_RANK[c.entry.severity] &&
-            (valueBearing ||
-              (c.entry.file_digest !== undefined && c.entry.file_digest === fileDigestNow(r.file, m))),
+            SEVERITY_RANK[m.severity] <= SEVERITY_RANK[c.entry.severity],
         );
-      const positional = valueBearing ? undefined : rootPositionalFingerprint(ctx.contentRoot, r.file, m);
-      let slot = slotFor(
-        valueBearing ? contentFingerprintForMatch(ctx.contentRoot, r.file, m, contentKeys) : positional,
-      );
-      if (!slot && valueBearing) {
-        // Compatibility with a baseline written before vg-fp-v3 (throughout
-        // 1.15.x, dropped no earlier than 1.16.0).
-        slot = slotFor(legacyContentFingerprintForMatch(ctx.contentRoot, r.file, m));
-        if (slot) legacySuppressed++;
-      }
-      if (!slot && !valueBearing) {
-        // The same window for a file_digest written before vg-fd-v2.
-        slot = slotFor(positional, legacyDigestOf);
-        if (slot) {
-          legacySuppressed++;
-          legacyFileDigestSuppressed++;
+      let slot: { entry: BaselineEntry; left: number } | undefined;
+      if (valueBearing) {
+        slot = usable(contentFingerprintForMatch(ctx.contentRoot, r.file, m, contentKeys))[0];
+        if (!slot) {
+          // Compatibility with a baseline written before vg-fp-v3 (throughout
+          // 1.15.x, dropped no earlier than 1.16.0).
+          slot = usable(legacyContentFingerprintForMatch(ctx.contentRoot, r.file, m))[0];
+          if (slot) legacySuppressed++;
+        }
+      } else {
+        const bound = usable(rootPositionalFingerprint(ctx.contentRoot, r.file, m)).filter(
+          c => c.entry.file_digest !== undefined,
+        );
+        if (bound.length > 0) {
+          // The same window for a file_digest written before vg-fd-v2. The old
+          // form is compared first, since it costs one SHA-256: when it is the
+          // only form the entries here hold, nothing slow is derived. An entry
+          // in the new form is still the one used up when both match.
+          const old = legacyDigestOf(r.file, m);
+          const legacySlot = old === null ? undefined : bound.find(c => c.entry.file_digest === old);
+          const useLegacy =
+            legacySlot !== undefined &&
+            (!reserveDigest(r.file, m) || bound.every(c => c.entry.file_digest === old));
+          if (!useLegacy) {
+            const now = digestOf(r.file, m);
+            slot = now === null ? undefined : bound.find(c => c.entry.file_digest === now);
+          }
+          if (!slot && legacySlot) {
+            slot = legacySlot;
+            legacySuppressed++;
+            legacyFileDigestSuppressed++;
+          }
         }
       }
       if (slot) {

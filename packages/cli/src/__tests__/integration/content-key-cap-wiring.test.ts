@@ -1,9 +1,11 @@
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { fileDigestV2 } from '@vaultcompass/vault-guard-core';
 import { baselineCommand } from '../../commands/baseline';
 import { scanCommand } from '../../commands/scan';
-import { capture, commitAll, initRepo, parse, pemKey, tmpDir, write } from './git-fixture';
+import { capture, commitAll, git, initRepo, parse, pemKey, tmpDir, write } from './git-fixture';
 
 /**
  * The CLI's wiring of the derivation cap (audit 2026-12-08, L3).
@@ -122,6 +124,69 @@ describe('the CLI acts on the derivation cap', () => {
     expect(r.err).toContain(`reached its limit of ${TEST_CAP} slow derivations (1 file(s) with a marker-only finding got no file digest)`);
     expect(r.err).toContain('Nothing was written.');
     expect(fs.existsSync(baselinePath())).toBe(false);
+  });
+
+  /** Commit without reading the machine's or the user's git configuration. */
+  function commitIsolated(message: string): void {
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    git(dir, ['add', '-A', '-f'], env);
+    git(dir, ['commit', '-q', '-m', message], env);
+  }
+
+  /**
+   * Five committed key files (cap: 3) and a baseline with one entry for each,
+   * whose file_digest is in the old form or the new one, file by file.
+   */
+  async function seedMarkerBaseline(forms: Array<'old' | 'new'>): Promise<void> {
+    const bytes = forms.map((_f, i) => Buffer.from(pemKey(i).replace('MIIEvQIBADAN', `MIIEvQIBADA${i}`), 'utf8'));
+    bytes.forEach((b, i) => write(dir, `keys/id${i}.pem`, b));
+    commitIsolated('key files');
+    const doc = parse((await capture(() => scanCommand('.', 'json', false))).stdout);
+    expect(doc.results.map(r => r.file).sort()).toEqual(forms.map((_f, i) => `keys/id${i}.pem`));
+    const entries = forms.map((form, i) => {
+      const file = `keys/id${i}.pem`;
+      const m = doc.results.find(r => r.file === file)?.matches[0];
+      return {
+        fingerprint: m?.fingerprint,
+        rule: m?.type,
+        file,
+        line: m?.line,
+        severity: m?.severity,
+        count: 1,
+        file_digest: form === 'old' ? createHash('sha256').update(bytes[i]).digest('hex') : fileDigestV2(file, bytes[i]),
+      };
+    });
+    write(dir, '.vault-guard.baseline.json', JSON.stringify({ version: 1, content_fingerprint_format: 'vg-fp-v3', fingerprints: [], entries }));
+    commitIsolated('a baseline for the key files');
+  }
+
+  it('a baseline of old-form file digests past the cap suppresses them all and raises no fingerprint.cap_exceeded', async () => {
+    await seedMarkerBaseline(['old', 'old', 'old', 'old', 'old']);
+    const r = await capture(() => scanCommand('.', 'json', false));
+    expect(r.code).toBe(0);
+    const doc = parse(r.stdout);
+    expect(doc.run.baseline_suppressed).toBe(5);
+    expect(doc.diagnostics?.map(d => d.code)).toEqual(['baseline.outdated']);
+    const text = await capture(() => scanCommand('.', 'text', false));
+    expect(text.code).toBe(0);
+    expect(text.log).not.toContain('Content fingerprints capped');
+  });
+
+  it('in a mixed baseline the capped line and the diagnostic count only the files that needed a digest', async () => {
+    await seedMarkerBaseline(['new', 'new', 'old', 'old', 'new']);
+    const r = await capture(() => scanCommand('.', 'json', false));
+    expect(r.code).toBe(1);
+    const doc = parse(r.stdout);
+    expect(doc.results.map(x => x.file)).toEqual(['keys/id4.pem']);
+    expect(doc.run.baseline_suppressed).toBe(4);
+    const cap = doc.diagnostics?.find(d => d.code === 'fingerprint.cap_exceeded');
+    expect(cap?.ctx).toEqual(expect.objectContaining({ findings: 0, file_digests: 1, cap: TEST_CAP }));
+    const text = await capture(() => scanCommand('.', 'text', false));
+    expect(text.code).toBe(1);
+    expect(text.log).toContain(
+      ' 1 file(s) with a marker-only finding got no file digest, so no vg-fd-v2 baseline entry can hide the findings in them either.' +
+        ' A finding hidden by an entry in the old plain SHA-256 form is not counted.',
+    );
   });
 
   it('a write within the cap still works, so the refusals above are the cap and nothing else', async () => {
