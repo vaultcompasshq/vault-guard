@@ -71,6 +71,35 @@ describe('--trust-base resolves one ref, once', () => {
     expectBlocked(scan(dir, 'main'));
   }, 120_000);
 
+  it('a head file named like the base read does not stop the base config being read', () => {
+    const { dir } = make();
+    git(dir, ['checkout', '-q', '-b', 'configured', 'main']);
+    write(dir, '.vault-guard.json', JSON.stringify({ ignore: { paths: ['other.txt'] } }));
+    commitAll(dir, 'base with a config');
+    const base = git(dir, ['rev-parse', 'HEAD']).trim();
+    git(dir, ['checkout', '-q', '-b', 'feature2']);
+    write(dir, 'leak.txt', `token = "${TOKEN}"\n`);
+    write(dir, `${base}:./.vault-guard.json`, 'x\n');
+    commitAll(dir, 'feature with a decoy');
+    expectBlocked(scan(dir, base));
+  }, 120_000);
+
+  it('a base config git lists but cannot read stops the run', () => {
+    const { dir } = make();
+    git(dir, ['checkout', '-q', '-b', 'configured', 'main']);
+    write(dir, '.vault-guard.json', JSON.stringify({ ignore: { paths: ['other.txt'] } }));
+    commitAll(dir, 'base with a config');
+    const base = git(dir, ['rev-parse', 'HEAD']).trim();
+    const blob = git(dir, ['rev-parse', 'HEAD:.vault-guard.json']).trim();
+    git(dir, ['checkout', '-q', '-b', 'feature3', 'main']);
+    write(dir, 'leak.txt', `token = "${TOKEN}"\n`);
+    commitAll(dir, 'feature');
+    fs.rmSync(`${dir}/.git/objects/${blob.slice(0, 2)}/${blob.slice(2)}`, { force: true });
+    const r = scan(dir, base);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('could not read .vault-guard.json');
+  }, 120_000);
+
   it('a tag with the name of the remote-tracking branch: the short name is refused, both refs named', () => {
     const { dir, side } = make();
     git(dir, ['tag', 'origin/main', side]);

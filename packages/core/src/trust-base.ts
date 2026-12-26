@@ -498,19 +498,31 @@ export function isRegularFileMode(mode: string): boolean {
  * ls-tree rather than `git show` alone, because `git show ref:path` on a
  * symlink prints the link target and says nothing about the entry being a
  * link. The mode is the only place that fact lives.
+ *
+ * Every caller passes a commit that already resolved, so a listing git cannot
+ * give is a refusal, never an absent file.
  */
 function treeEntry(
   repoRoot: string,
   ref: string,
   relativePath: string,
-): { mode: string; type: string } | null {
+): { mode: string; type: string; id: string } | null {
   const out = runGit(repoRoot, ['ls-tree', ref, '--', `./${relativePath}`]);
-  if (out === null) return null;
+  if (out === null) throw unreadableControlFile(repoRoot, ref, relativePath);
   const line = out.split('\n').find(candidate => candidate.trim().length > 0);
   if (line === undefined) return null;
-  const [mode, type] = line.split(/\s+/);
-  if (!mode || !type) return null;
-  return { mode, type };
+  const [mode, type, id] = line.split(/\s+/);
+  if (!mode || !type || !id) throw unreadableControlFile(repoRoot, ref, relativePath);
+  return { mode, type, id };
+}
+
+/** A control file git lists, or should list, and cannot read. */
+function unreadableControlFile(repoRoot: string, ref: string, relativePath: string): TrustBaseError {
+  return new TrustBaseError(
+    `vault-guard: could not read ${relativePath} at "${ref}" in ${repositoryLabel(repoRoot)}, so what ` +
+      'it says there is not known. Nothing was scanned. In CI, check out the full history ' +
+      '(actions/checkout with fetch-depth: 0); locally, git fsck names a missing or damaged object.',
+  );
 }
 
 /**
@@ -518,14 +530,17 @@ function treeEntry(
  *
  * The `./` is load-bearing. It keeps the argument out of git's revision
  * grammar, where a path is otherwise free to be read as a stage reference,
- * and it anchors resolution at the directory git is run in.
+ * and it anchors resolution at the directory git is run in. The `--` says the
+ * argument is a revision: a checkout can hold a file whose own path is this
+ * spec, and without it git refuses to choose. The control files themselves are
+ * read by object id instead, in {@link controlFileAt}.
  */
 export function readFileAtRef(
   repoRoot: string,
   ref: string,
   relativePath: string,
 ): string | null {
-  return runGit(repoRoot, ['show', `${ref}:./${relativePath}`]);
+  return runGit(repoRoot, ['show', `${ref}:./${relativePath}`, '--']);
 }
 
 function controlFileAt(
@@ -538,7 +553,8 @@ function controlFileAt(
   // A non-blob (a directory, a submodule) has no contents to read, and the
   // empty string keeps it distinguishable from a missing entry while the mode
   // carries what it actually is.
-  const text = entry.type === 'blob' ? (readFileAtRef(repoRoot, ref, relativePath) ?? '') : '';
+  const text = entry.type === 'blob' ? runGit(repoRoot, ['cat-file', 'blob', entry.id]) : '';
+  if (text === null) throw unreadableControlFile(repoRoot, ref, relativePath);
   return { path: relativePath, text, mode: entry.mode, type: entry.type };
 }
 
