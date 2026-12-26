@@ -192,13 +192,25 @@ script, which is how a crafted branch name would become a command.
 **What `auto` passes is a commit id, not a branch name.** On `pull_request`,
 when the commit checked out is the merge GitHub built, the base is the commit
 it merged the pull request onto. In every other case (a checkout of the head
-commit, `pull_request_target`) it is the base commit the event names. The log
-shows the branch name beside the commit.
+commit, `pull_request_target`) it is the base commit the event names. It is
+never taken from a branch in the checkout: when a workflow checks out a fork,
+`origin` is the fork. The log shows the branch name beside the commit. An
+explicit `trust-base` ref is only as good as the remote it was fetched from.
 
-The base branch can move after that. If `.vault-guard.json`,
-`.vault-guard.local.json` or `.vault-guard.baseline.json` differs between that
-commit and the base branch in the checkout, the step exits 2 and says to update
-the branch. **An open pull request therefore goes red when the rules on its base
+**The pull request has to be what is checked out.** On `pull_request_target` the
+default checkout is the base branch, and a scan of that says nothing about the
+change, so the step exits 2. The same goes for `ref: main`. The `path` input may
+not go through a symlink in the checkout or lead into a submodule either.
+
+**Retargeting a pull request does not run the check again.** GitHub starts a
+`pull_request` workflow on a change of base branch only when its `types` list
+`edited`. Add it if branches of yours have different rules:
+`types: [opened, synchronize, reopened, edited]`.
+
+The base branch can move after that commit. If `.vault-guard.json`,
+`.vault-guard.local.json` or `.vault-guard.baseline.json`, in the scan path's
+directory or one above it, differs between that commit and the base branch in the
+checkout, the step exits 2 and says to update the branch. **An open pull request therefore goes red when the rules on its base
 branch change, until it is updated.** Other changes on the base branch do not
 affect it.
 

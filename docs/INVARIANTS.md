@@ -2422,20 +2422,32 @@ are not read.
 Under `auto` the Action passes a commit id. On `pull_request` with GitHub's own
 merge checked out (HEAD is `github.sha`, two parents, the second the pull
 request's head) it is the first parent; otherwise it is the event's base commit.
-A ref in the checkout never chooses it: `refs/remotes/origin/<base>` is only
-compared with it. It has to be in the checkout, and a config or baseline that
-differs there is exit 2.
+A ref in the checkout never chooses it: when a workflow checks out a fork,
+`origin` is the fork. `refs/remotes/origin/<base>` has to be there and is only
+compared: a config or baseline in the scan path's directory or above it that
+differs is exit 2. The pull request's head commit has to be HEAD, a parent of
+HEAD or an ancestor of it: otherwise the pull request is not what is checked out,
+and the step is exit 2.
+
+The rules are looked for from the run's directory upward, so the change may not
+decide which directory that is. With `--trust-base`, a run whose directory was
+reached through a symlink in a checkout, or is a submodule, is exit 2. The Action
+checks every part of its `path` input the same way. A symlink outside any
+repository is fine, and so is a checkout in a directory of the workspace.
 
 **Enforced by:** `resolveTrustBase`, `resolveName` and `loadTrustedControls` in
 `packages/core/src/trust-base.ts`; `trust-base-ref.test.ts`;
 `action-run-script.test.ts` (`passes --trust-base on a pull_request event and
-nowhere else`, and the block `the base commit of a pull request`).
+nowhere else`, and the block `the base commit of a pull request`);
+`refuseMovedDirectory` in the same file and `moved-path.test.ts`.
 
 **Known limits.** On a disk that ignores case (macOS by default), two remote
 branches whose names differ only in case share one file, so after a fetch
 either name can show the other's commit. Only a full commit id is safe there.
 `HEAD~1` on a pull request is a commit the pull request chose; it is for local
-use.
+use. A process sees its own directory with every symlink resolved, so the CLI
+knows of one only from `PWD`: a CI step that is started inside a linked directory
+is not noticed. Start it at the root of the checkout.
 
 ## The repository is the one a `.git` entry names
 

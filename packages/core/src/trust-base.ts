@@ -54,6 +54,7 @@ import { DEFAULT_FAIL_ON, isFailOnThreshold, type FailOnThreshold } from './util
 import { refuseCommittedRepository } from './utils/committed-repository';
 import { GIT_PINS, fileSetGitEnv } from './utils/git-env';
 import { climbsOut } from './utils/dot-dot';
+import { isSubmoduleGitDir, linkInWorkingTree, shellRouteTo } from './utils/moved-path';
 import {
   PathListingError,
   decodeListing,
@@ -200,6 +201,35 @@ function repoRootOf(startDir: string, ref: string): string {
     );
   }
   return canonicalDir(root);
+}
+
+/**
+ * Refuse a directory the change can point somewhere else.
+ *
+ * The config and the baseline are looked for from the run's directory upward.
+ * A symlink inside the checkout, or a submodule, is content of the head: it
+ * decides which directory that is, or which repository and so which base.
+ */
+function refuseMovedDirectory(startDir: string, repoRoot: string): void {
+  const stop = (why: string, fix: string): TrustBaseError =>
+    new TrustBaseError(
+      `vault-guard: refusing to scan from ${directoryLabel(startDir)} in pull-request mode: ${why}, so the change ` +
+        `being judged can decide which rules apply. ${fix} Nothing was scanned.`,
+    );
+  for (const route of [path.resolve(startDir), shellRouteTo(startDir)]) {
+    const link = route === null ? null : linkInWorkingTree(route, repoRoot);
+    if (link !== null) {
+      throw stop(`it was reached through "${link}", a symlink in the checkout`, 'Run it from the directory that points to.');
+    }
+  }
+  const outer = runGit(startDir, ['rev-parse', '--show-superproject-working-tree']);
+  const gitDir = runGit(startDir, ['rev-parse', '--absolute-git-dir']);
+  if (outer === null || gitDir === null) {
+    throw stop('git could not say whether it is a submodule', 'Check the checkout.');
+  }
+  if (outer.trim() !== '' || isSubmoduleGitDir(gitDir.trim())) {
+    throw stop('it is a submodule', "Scan it in its own repository's pull requests.");
+  }
 }
 
 /**
@@ -1323,6 +1353,7 @@ export function parseTreeListing(out: Buffer, repoRoot: string): Map<string, str
  */
 export function loadTrustedControls(startDir: string, ref: string): TrustedControls {
   const repoRoot = repoRootOf(startDir, ref);
+  refuseMovedDirectory(startDir, repoRoot);
   // Resolved once. From here the base is `base.commit`, a commit id: the
   // name is used again only inside messages.
   const base = resolveTrustBase(repoRoot, ref);

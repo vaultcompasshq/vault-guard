@@ -526,8 +526,9 @@ is what hands the run to the added one.
 On pull-request events the Action passes `--trust-base` with a full commit id:
 the commit GitHub merged the pull request onto, or the event's base commit when
 that merge is not what is checked out. If the config or the baseline on the base
-branch has changed since then, the step exits 2 and asks you to update the
-branch, so a re-run never passes by older rules. You can run the same judgment
+branch has changed since that commit, the step exits 2 and asks you to
+update the branch, so a re-run never passes by older rules. A checkout that does
+not contain the pull request is exit 2 as well. You can run the same judgment
 locally:
 
 ```bash
