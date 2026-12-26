@@ -2396,26 +2396,38 @@ finding, because an entry describes one of the copies at most.
 **Known limits.** Any edit to the line, one that leaves the value alone
 included, reports the finding again. Text on another line is not covered.
 
-## The trust base is resolved once, and an ambiguous name is refused
+## The trust base is resolved once, from a name that can mean one thing only
 
 **The rule:** `--trust-base` is resolved to a commit id before anything is
 read, and the config, the baseline and every comparison with the base use that
-id. A full ref name must exist exactly as written, and a full commit id is
-taken as it is. Any other name is checked against every namespace git tries;
-more than one match is exit 2 with the refs named, whichever git would pick.
-A match also counts as ambiguous when the name reads as a shortened commit id
-(4 or more hex digits, or a `git describe` name), and when git takes the bare
-name for another object, which is a ref directly under the git directory
-(`FETCH_HEAD`). A name that starts with a remote and a slash is refused when a
-tag is its only match. `refs/remotes/origin/HEAD` and the ref it points at are
-one match.
-An operator (`main~1`) is judged on the name before it, and a revision with a
-colon is refused. The Action passes `refs/remotes/origin/<base>`.
+id. What is accepted is a closed list, and everything else is exit 2:
 
-**Enforced by:** `resolveTrustBase` and `loadTrustedControls` in
+- a full commit id, of the length this repository uses;
+- a full ref name (`refs/...`) that git lists under exactly that name;
+- a short name that is one local branch or one remote branch, and no tag;
+- `HEAD`.
+
+Each may be followed by parent steps (`~1`, `^2`) or `^{commit}`, applied to
+the object id and never to the name.
+
+Refused, each with what to pass instead: a name only a tag has, a shortened
+commit id, a `git describe` name, `FETCH_HEAD` and its kind, `@` and `@{...}`,
+the name of a remote alone, a name starting `heads/`, `tags/` or `remotes/`, a
+local branch written like a remote one (`origin/release`) when the remote one is
+missing, and `refs/remotes/<remote>/HEAD` when it is not a symbolic ref. A git
+call that fails is exit 2, never "no such ref". The Action passes
+`refs/remotes/origin/<base>`.
+
+**Enforced by:** `resolveTrustBase`, `resolveName` and `loadTrustedControls` in
 `packages/core/src/trust-base.ts`; `trust-base-ref.test.ts`;
 `action-run-script.test.ts` (`passes --trust-base on a pull_request event and
 nowhere else`).
+
+**Known limits.** On a disk that ignores case (macOS by default), two remote
+branches whose names differ only in case share one file, so after a fetch
+either name can show the other's commit. Only a full commit id is safe there.
+`HEAD~1` on a pull request is a commit the pull request chose; it is for local
+use.
 
 ## A listed path is valid UTF-8 and listed once, or the scan stops
 

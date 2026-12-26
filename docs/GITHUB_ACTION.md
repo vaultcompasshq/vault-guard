@@ -98,7 +98,7 @@ judge.
 | `path`         | `.`                         | Subdirectory to scan, relative to workspace root. Must not begin with `-`, contain `..`, or resolve outside the workspace through a symlink. |
 | `format`       | `sarif`                     | `sarif`, `json`, or `text`. |
 | `sarif-output` | `vault-guard-results.sarif` | Output file path **under** `GITHUB_WORKSPACE`. May not resolve under `.github/`, and may not resolve through a symlink at the file or at any directory on the way to it. |
-| `trust-base`   | `auto`                      | Pull-request mode. `auto` passes `--trust-base refs/remotes/origin/$GITHUB_BASE_REF` when that variable is set; any other value is used as the ref, and should be a full ref name or a commit id, since a short name that matches more than one ref is refused. There is deliberately no value that turns it off. |
+| `trust-base`   | `auto`                      | Pull-request mode. `auto` passes `--trust-base refs/remotes/origin/$GITHUB_BASE_REF` when that variable is set; any other value is used as the ref, and should be a full ref name or a full commit id: a bare tag name, a shortened commit id and a short name that matches more than one ref are refused. There is deliberately no value that turns it off. |
 
 ### `version: latest` is refused
 

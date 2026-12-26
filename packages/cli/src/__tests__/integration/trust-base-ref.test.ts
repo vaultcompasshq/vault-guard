@@ -55,6 +55,13 @@ function expectBlocked(r: { code: number; stdout: string }): void {
   expect(r.code).toBe(1);
 }
 
+function expectRefused(r: { code: number; stdout: string; stderr: string }, says: string): void {
+  expect(r.stderr).toContain(says);
+  expect(r.stderr).toContain('Nothing was scanned.');
+  expect(r.stdout).not.toContain('SUCCESS');
+  expect(r.code).toBe(2);
+}
+
 function expectAmbiguous(r: { code: number; stdout: string; stderr: string }, candidates: string[]): void {
   expect(r.code).toBe(2);
   expect(r.stderr).toContain('Cannot establish the trust base');
@@ -145,13 +152,13 @@ describe('--trust-base resolves one ref, once', () => {
     expectBlocked(scan(dir, 'refs/remotes/origin/main'));
   }, 120_000);
 
-  it('a tag given on purpose, annotated, with no branch of that name, still works', () => {
+  it('a tag is taken by its full name only, annotated or not', () => {
     const { dir, main, side } = make();
     git(dir, ['tag', '-a', '-m', 'release', 'v1.0.0', main]);
-    expectBlocked(scan(dir, 'v1.0.0'));
+    git(dir, ['tag', 'side-tag', side]);
     expectBlocked(scan(dir, 'refs/tags/v1.0.0'));
-    git(dir, ['tag', '-a', '-m', 'side', 'side-tag', side]);
-    expect(scan(dir, 'side-tag').code).toBe(0);
+    expectRefused(scan(dir, 'v1.0.0'), 'pass refs/tags/v1.0.0');
+    expectRefused(scan(dir, 'side-tag'), 'pass refs/tags/side-tag');
   }, 120_000);
 
   it('a full ref name that does not exist is could-not-run, never a search for something like it', () => {
@@ -170,32 +177,28 @@ describe('--trust-base resolves one ref, once', () => {
     expectAmbiguous(scan(dir, 'main~0'), ['refs/heads/main', 'refs/tags/main']);
   }, 120_000);
 
-  it('a shortened commit id works, and is refused once a ref carries it as its name', () => {
+  it('a shortened commit id is refused, whether or not a tag carries it', () => {
     const { dir, main, side } = make();
     const short = main.slice(0, 7);
-    expectBlocked(scan(dir, short));
+    expectRefused(scan(dir, short), 'A shortened commit id is not accepted');
     git(dir, ['tag', short, side]);
-    expectAmbiguous(scan(dir, short), [`refs/tags/${short}`, 'a shortened commit id']);
-    expectAmbiguous(scan(dir, `${short}~0`), [`refs/tags/${short}`]);
+    expectRefused(scan(dir, short), `the only match is the tag refs/tags/${short}`);
     expectBlocked(scan(dir, main));
   }, 120_000);
 
-  it('a remote-tracking ref named like a shortened commit id is refused the same way', () => {
-    const { dir, main, side } = make();
-    const short = main.slice(0, 7);
-    git(dir, ['update-ref', `refs/remotes/${short}`, side]);
-    expectAmbiguous(scan(dir, short), [`refs/remotes/${short}`]);
-  }, 120_000);
-
-  it('a git describe name works, and is refused once a tag carries it', () => {
+  it('a git describe name is refused, whether or not a tag carries it', () => {
     const { dir, main, side } = make();
     const described = `v1.0-3-g${main.slice(0, 7)}`;
-    const loose = `release-g${main.slice(0, 7)}`;
-    expectBlocked(scan(dir, described));
-    git(dir, ['tag', described, side]);
-    git(dir, ['tag', loose, side]);
-    expectAmbiguous(scan(dir, described), [`refs/tags/${described}`]);
-    expectAmbiguous(scan(dir, loose), [`refs/tags/${loose}`]);
+    expectRefused(scan(dir, described), 'does not resolve to a commit');
+    // Digits of no object: only the tag could answer.
+    git(dir, ['tag', 'v1.0-3-g0000000', side]);
+    expectRefused(scan(dir, 'v1.0-3-g0000000'), 'the only match is the tag');
+  }, 120_000);
+
+  it('a branch named only with hex digits is that branch', () => {
+    const { dir, main } = make();
+    git(dir, ['update-ref', 'refs/heads/2026', main]);
+    expectBlocked(scan(dir, '2026'));
   }, 120_000);
 
   it('a branch whose name only ends like one still works', () => {
@@ -214,21 +217,79 @@ describe('--trust-base resolves one ref, once', () => {
     expect(scan(dir, 'refs/tags/origin/release').code).toBe(0);
   }, 120_000);
 
-  it('a symbolic ref and the ref it points at are one match, not two', () => {
+  it('origin/HEAD is taken only as a symbolic ref: a branch named HEAD is refused', () => {
     const { dir, side } = make();
     git(dir, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
-    expectBlocked(scan(dir, 'origin'));
     expectBlocked(scan(dir, 'origin/HEAD'));
-    git(dir, ['tag', 'origin', side]);
-    expectAmbiguous(scan(dir, 'origin'), ['refs/tags/origin', 'refs/remotes/origin/HEAD']);
+    git(dir, ['symbolic-ref', '-d', 'refs/remotes/origin/HEAD']);
+    git(dir, ['update-ref', 'refs/remotes/origin/HEAD', side]);
+    expectRefused(scan(dir, 'origin/HEAD'), 'is not a symbolic ref');
+    expectRefused(scan(dir, 'refs/remotes/origin/HEAD'), 'is not a symbolic ref');
   }, 120_000);
 
-  it('a ref directly under the git directory counts as a match', () => {
+  it('names git looks for in more than one place are refused, whatever branch carries them', () => {
     const { dir, main, side } = make();
+    git(dir, ['remote', 'add', 'origin', dir]);
     git(dir, ['update-ref', 'ORIG_HEAD', main]);
-    expectBlocked(scan(dir, 'ORIG_HEAD'));
-    git(dir, ['tag', 'ORIG_HEAD', side]);
-    expectAmbiguous(scan(dir, 'ORIG_HEAD'), ['ORIG_HEAD in the git directory', 'refs/tags/ORIG_HEAD']);
+    for (const name of ['remotes/origin/main', 'heads/main', 'tags/x', 'origin', 'FETCH_HEAD', 'ORIG_HEAD']) {
+      git(dir, ['update-ref', `refs/heads/${name}`, side]);
+      expectRefused(scan(dir, name), 'refusing');
+    }
+    git(dir, ['tag', 'FETCH_HEAD', side]);
+    fs.writeFileSync(`${dir}/.git/FETCH_HEAD`, '');
+    expectRefused(scan(dir, 'FETCH_HEAD'), 'refusing');
+    expectRefused(scan(dir, '@'), 'refusing');
+  }, 240_000);
+
+  it('a local branch written like a remote branch is refused when the remote one is missing', () => {
+    const { dir, side } = make();
+    git(dir, ['remote', 'add', 'origin', dir]);
+    git(dir, ['update-ref', 'refs/heads/origin/release', side]);
+    expectRefused(scan(dir, 'origin/release'), 'pass refs/heads/origin/release');
+  }, 120_000);
+
+  it('HEAD is where HEAD points, not a branch or tag of that name', () => {
+    const { dir, side } = make();
+    git(dir, ['update-ref', 'refs/heads/HEAD', side]);
+    git(dir, ['update-ref', 'refs/tags/HEAD', side]);
+    expectBlocked(scan(dir, 'HEAD~1'));
+    expectRefused(scan(dir, 'HEAD'), 'the same commit as HEAD');
+    git(dir, ['checkout', '-q', '--detach']);
+    expectBlocked(scan(dir, 'HEAD~1'));
+  }, 120_000);
+
+  it('HEAD with no commit is refused even when a tag is named HEAD', () => {
+    const { dir, side } = make();
+    git(dir, ['update-ref', 'refs/tags/HEAD', side]);
+    git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/unborn']);
+    expectRefused(scan(dir, 'refs/remotes/origin/main'), 'has no commit at HEAD');
+  }, 120_000);
+
+  it('an id of the other hash length is refused, not looked up as a name', () => {
+    const { dir, side } = make();
+    const other = 'a'.repeat(64);
+    git(dir, ['update-ref', `refs/tags/${other}`, side]);
+    expectRefused(scan(dir, other), 'has 64 digits');
+  }, 120_000);
+
+  it('parent steps are applied to the commit; every other form is refused', () => {
+    const { dir, main } = make();
+    write(dir, 'second.txt', 'two\n');
+    commitAll(dir, 'second');
+    expectBlocked(scan(dir, 'HEAD~2'));
+    expectBlocked(scan(dir, 'HEAD~1^'));
+    expectBlocked(scan(dir, `${main}^{commit}`));
+    for (const form of ['main^{tree}', 'main^{/base}', 'main^@', 'main^!', 'main^-', 'main@{0}', '@{u}', 'main..feature', 'main x', '~1', '']) {
+      const r = scan(dir, form);
+      expect({ form, code: r.code }).toEqual({ form, code: 2 });
+    }
+  }, 300_000);
+
+  it('a replace ref cannot change what the base commit says', () => {
+    const { dir, main, side } = make();
+    git(dir, ['config', 'core.useReplaceRefs', 'true']);
+    git(dir, ['replace', main, side]);
+    expectBlocked(scan(dir, main));
   }, 120_000);
 
   it('a revision with a colon is refused', () => {

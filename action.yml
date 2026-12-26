@@ -86,8 +86,9 @@ inputs:
       passes nothing otherwise. Any other value is used as the ref verbatim and
       must be 1..200 chars of `[A-Za-z0-9._/@^~-]`, and must not begin with
       `-`, so it cannot be read as an option by git. Give a full ref name
-      (`refs/remotes/origin/main`) or a commit id: a short name that matches
-      more than one ref is refused.
+      (`refs/remotes/origin/main`) or a full commit id. A bare tag name, a
+      shortened commit id and a short name that matches more than one ref are
+      refused.
 
       There is deliberately NO value that turns pull-request mode off. On a
       same-repo `pull_request` event GitHub runs the workflow file from the pull

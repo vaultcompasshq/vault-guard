@@ -66,7 +66,18 @@ import {
  * to every git command here for the same reason `utils/git-utils.ts` does it:
  * a gate whose inputs can be changed by a line in `.git/config` is not a gate.
  */
-const FORCED_GIT_CONFIG = ['-c', 'diff.relative=false', '-c', 'core.quotePath=false'];
+const FORCED_GIT_CONFIG = [
+  '-c',
+  'diff.relative=false',
+  '-c',
+  'core.quotePath=false',
+  // Outranks the same key in the repository's own config, which outranks the
+  // environment variable. A commit-graph file also holds parents of its own.
+  '-c',
+  'core.useReplaceRefs=false',
+  '-c',
+  'core.commitGraph=false',
+];
 
 /** The two config filenames, in the order {@link loadConfig} tries them. */
 const CONFIG_FILENAMES = ['.vault-guard.json', '.vault-guard.local.json'] as const;
@@ -248,185 +259,200 @@ export interface ResolvedTrustBase {
 /** A full object id, SHA-1 or SHA-256. */
 const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
-/**
- * The part of a revision that names a ref or an object, and the operators
- * after it (`~2`, `^`, `^{commit}`, `@{1}`). Split at the first `^`, `~`, `:`
- * or `@{`, none of which a ref name may contain.
- */
-function splitRevision(rev: string): { head: string; suffix: string } {
-  const at = rev.search(/[\^~:]|@\{/);
-  return at === -1 ? { head: rev, suffix: '' } : { head: rev.slice(0, at), suffix: rev.slice(at) };
+/** What may follow the name: parent steps and a peel to a commit, in any number. */
+const ACCEPTED_SUFFIX = /^(?:~\d*|\^\d*|\^\{commit\})*$/;
+
+const PASS_A_FULL_NAME =
+  'Pass the full ref name (for example refs/remotes/origin/main) or the full commit id.';
+
+function refuse(ref: string, why: string): TrustBaseError {
+  return new TrustBaseError(`vault-guard: refusing "${ref}" as the trust base: ${why} Nothing was scanned.`);
 }
 
-/** The namespaces git tries for a short name, in its order, after the name itself. */
-function refCandidates(name: string): string[] {
-  return [`refs/${name}`, `refs/tags/${name}`, `refs/heads/${name}`, `refs/remotes/${name}`, `refs/remotes/${name}/HEAD`];
+interface ListedRef {
+  refName: string;
+  oid: string;
+  /** The ref this one points at, or empty when it is not a symbolic ref. */
+  symref: string;
 }
 
 /**
- * Every ref the short name `name` could stand for, with the object each one
- * points at. git resolves such a name by trying a fixed list of namespaces
- * and taking the first that exists, so which ref a name means depends on what
- * other refs exist. The run asks for all of them and decides for itself.
+ * Those of the full ref names in `wanted` that exist, spelled exactly so.
+ *
+ * From the listing, never by looking a name up: git's lookup tries several
+ * places in turn, so what it answers depends on which other refs exist.
+ * Throws when git cannot list, which is not the same as no such ref.
  */
-function matchingRefs(repoRoot: string, name: string): Array<{ refName: string; oid: string }> | null {
-  const wanted = refCandidates(name);
-  const out = runGit(repoRoot, ['for-each-ref', '--format=%(objectname) %(refname)', ...wanted]);
-  if (out === null) return null;
-  const found: Array<{ refName: string; oid: string }> = [];
+function listRefs(repoRoot: string, ref: string, wanted: string[]): ListedRef[] {
+  const out = runGit(repoRoot, [
+    'for-each-ref',
+    '--format=%(objectname) %(refname) %(symref)',
+    ...wanted,
+  ]);
+  if (out === null) {
+    throw new TrustBaseError(
+      `vault-guard: cannot read control inputs from base ref "${ref}": git could not list ` +
+        `the refs of ${repositoryLabel(repoRoot)}. Nothing was scanned.`,
+    );
+  }
+  const found: ListedRef[] = [];
   for (const line of out.split('\n')) {
-    if (line.length === 0) continue;
-    const space = line.indexOf(' ');
-    const refName = line.slice(space + 1);
+    const [oid, refName, symref = ''] = line.split(' ');
     // A pattern also matches refs below it (refs/heads/a matches refs/heads/a/b).
-    if (space > 0 && wanted.includes(refName)) found.push({ refName, oid: line.slice(0, space) });
+    if (oid && refName && wanted.includes(refName)) found.push({ refName, oid, symref });
   }
   return found;
 }
 
 /**
- * Whether git could also read the name as a commit id cut short: 4 or more
- * hex digits, or what `git describe` prints (`v1.0-3-g1a2b3c4`), whose digits
- * after `-g` git looks up whatever stands before them. Judged by shape, so
- * the answer is the same when the commit was never fetched. A name that only
- * happens to end like `-gadded` is one of these when such an object exists.
+ * The commit HEAD is at, or null when it has none. Not a plain lookup of
+ * "HEAD": before the first commit that falls through to a tag of that name.
  */
-function readsAsCommitId(repoRoot: string, name: string): boolean {
-  if (/^[0-9a-f]{4,}$/i.test(name) || /-[0-9]+-g[0-9a-f]{4,}$/i.test(name)) return true;
-  const digits = /-g([0-9a-f]{4,64})$/i.exec(name);
-  if (digits === null) return false;
-  const objects = runGit(repoRoot, ['rev-parse', `--disambiguate=${digits[1].toLowerCase()}`]);
-  return objects === null || objects.trim().length > 0;
+function headCommit(repoRoot: string, ref: string): string | null {
+  const branch = runGit(repoRoot, ['symbolic-ref', '-q', 'HEAD']);
+  if (branch === null) return resolve(repoRoot, 'HEAD', 'commit');
+  const listed = listRefs(repoRoot, ref, [branch.trim()]);
+  return listed.length === 1 ? resolve(repoRoot, listed[0].oid, 'commit') : null;
 }
 
-/** Whether the name starts with a configured remote and a slash, as `origin/main` does. */
-function startsWithRemote(repoRoot: string, name: string): boolean {
-  const remotes = runGit(repoRoot, ['remote']);
-  return (remotes ?? '').split('\n').some(remote => remote.length > 0 && name.startsWith(`${remote}/`));
+/** `refs/remotes/<remote>/HEAD` as a plain ref is a branch somebody named HEAD. */
+function refusePlainRemoteHead(ref: string, found: ListedRef): void {
+  if (/^refs\/remotes\/.+\/HEAD$/.test(found.refName) && found.symref === '') {
+    throw refuse(
+      ref,
+      `${found.refName} is not a symbolic ref, so it is a branch named HEAD and not the ` +
+        `default branch. ${PASS_A_FULL_NAME}`,
+    );
+  }
 }
 
 /**
- * Resolve the trust base ONCE, to a commit id, and refuse a name that could
- * mean more than one ref.
+ * The object the name part stands for and the ref it came from, or null when
+ * there is no such thing.
+ *
+ * What is accepted is listed here, and everything else is refused. The other
+ * way round, refusing each spelling that could be steered, was tried first,
+ * and every review of it found another one.
+ */
+function resolveName(
+  repoRoot: string,
+  ref: string,
+  name: string,
+  head: string,
+): { oid: string; refName: string | null } | null {
+  if (name === 'HEAD') return { oid: head, refName: null };
+
+  if (FULL_OBJECT_ID.test(name)) {
+    // The other length is not an id here, and git would look it up as a name.
+    if (name.length !== head.length) {
+      throw refuse(
+        ref,
+        `it has ${name.length} digits, and commit ids in this repository have ${head.length}.`,
+      );
+    }
+    return { oid: name.toLowerCase(), refName: null };
+  }
+
+  if (name.startsWith('refs/')) {
+    const [exact] = listRefs(repoRoot, ref, [name]);
+    if (exact === undefined) return null;
+    refusePlainRemoteHead(ref, exact);
+    return { oid: exact.oid, refName: exact.refName };
+  }
+
+  // Before any ref is listed: a branch may carry any of these names, and must
+  // not be what they mean.
+  if (name === '@' || /^[A-Z_]*_HEAD$/.test(name) || /^(?:heads|tags|remotes)\//.test(name)) {
+    throw refuse(ref, `git looks for "${name}" in more than one place. ${PASS_A_FULL_NAME}`);
+  }
+  const remoteList = runGit(repoRoot, ['remote']);
+  if (remoteList === null) {
+    throw refuse(ref, `git could not list the remotes of ${repositoryLabel(repoRoot)}.`);
+  }
+  const remotes = remoteList.split('\n').filter(remote => remote.length > 0);
+  if (remotes.includes(name)) {
+    throw refuse(ref, `it is the name of a remote, not of a branch. ${PASS_A_FULL_NAME}`);
+  }
+
+  const found = listRefs(repoRoot, ref, [
+    `refs/heads/${name}`,
+    `refs/remotes/${name}`,
+    `refs/tags/${name}`,
+  ]);
+  if (found.length === 0) return null;
+  if (found.length > 1) {
+    throw refuse(
+      ref,
+      `the name is ambiguous in ${repositoryLabel(repoRoot)}. It matches ${found.length} refs ` +
+        `(${found.map(f => f.refName).join(', ')}), and git picks between them by namespace ` +
+        `order, not by which one is the base branch. ${PASS_A_FULL_NAME}`,
+    );
+  }
+  const [only] = found;
+  const notFetched =
+    'In CI, fetch the base branch (actions/checkout with fetch-depth: 0). ' +
+    `If that is the one you mean, pass ${only.refName}.`;
+  if (only.refName.startsWith('refs/tags/')) {
+    throw refuse(
+      ref,
+      `the only match is the tag ${only.refName}, and a tag can stand in for a branch that ` +
+        `was not fetched. ${notFetched}`,
+    );
+  }
+  const likeRemote = remotes.some(remote => name.startsWith(`${remote}/`));
+  if (only.refName.startsWith('refs/heads/') && likeRemote) {
+    throw refuse(
+      ref,
+      `it is written like a remote branch, and the only match is the local branch ` +
+        `${only.refName}. ${notFetched}`,
+    );
+  }
+  refusePlainRemoteHead(ref, only);
+  return { oid: only.oid, refName: only.refName };
+}
+
+/**
+ * Resolve the trust base ONCE, to a commit id, from a name that can mean one
+ * thing only.
  *
  * Every later read of the base (the config, the baseline, the listings) takes
  * the commit id this returns, never the name again: a name is looked up each
  * time it is used, and the run's inputs must all come from one commit.
  *
- * What is accepted without a namespace check: a full ref name (`refs/...`,
- * which must exist exactly as written) and a full commit id. Any other name
- * is checked against every namespace git would try for it. One match is used;
- * more than one is refused with the candidates named, whichever of them git
- * itself would have picked, because that pick follows namespace order and a
- * tag is tried before a branch or a remote-tracking branch. A name with an
- * operator after it (`main~1`) is judged on the part before the operator.
+ * Accepted: a full commit id, a full ref name (`refs/...`), a short name that
+ * is one branch or one remote branch and no tag, and `HEAD`. Each may be
+ * followed by parent steps (`~1`, `^2`), which are applied to the object id and
+ * never to the name. Everything else is refused.
  */
 export function resolveTrustBase(repoRoot: string, ref: string): ResolvedTrustBase {
   // A ref beginning with a dash would be handed to git as an OPTION rather
-  // than as a revision, and `git ls-tree --upload-pack=...` is not a thing this
-  // tool should be able to be talked into. Every such string also fails to
-  // resolve, so this is not the only thing standing in the way; it is here so
-  // the failure says what is actually wrong instead of "it does not resolve to
-  // a commit", which would send someone off to fetch a branch that was never
-  // the problem.
+  // than as a revision.
   if (ref.startsWith('-')) {
-    throw new TrustBaseError(
-      `vault-guard: refusing "${ref}" as the trust base: a ref may not begin ` +
-        'with a dash, because git would read it as an option rather than as a ' +
-        'revision. Nothing was scanned.',
+    throw refuse(
+      ref,
+      'a ref may not begin with a dash, because git would read it as an option rather than as a revision.',
     );
   }
-
-  const { head: namePart, suffix } = splitRevision(ref);
-  if (suffix.includes(':')) {
+  if (ref.includes(':')) {
     // `rev:path` names a file, and `:/text` searches commit messages across
     // every ref, the pull request's own commits included.
-    throw new TrustBaseError(
-      `vault-guard: refusing "${ref}" as the trust base: a revision with a colon ` +
-        'names a path or a commit-message search, not a base commit. Pass the base ' +
-        'branch as a full ref name (for example refs/remotes/origin/main) or the ' +
-        'base commit id. Nothing was scanned.',
+    throw refuse(
+      ref,
+      `a revision with a colon names a path or a commit-message search, not a base commit. ${PASS_A_FULL_NAME}`,
+    );
+  }
+  const cut = ref.search(/[\^~]/);
+  const name = cut === -1 ? ref : ref.slice(0, cut);
+  const suffix = cut === -1 ? '' : ref.slice(cut);
+  if (name === '' || /[\s\p{Cc}\\]|\.\.|@\{/u.test(ref) || !ACCEPTED_SUFFIX.test(suffix)) {
+    throw refuse(
+      ref,
+      'it is not a branch, a full ref name or a full commit id, with at most parent steps such ' +
+        `as ~1 after it. ${PASS_A_FULL_NAME}`,
     );
   }
 
-  let base: string | null;
-  let refName: string | null = null;
-  if (FULL_OBJECT_ID.test(namePart)) {
-    base = resolve(repoRoot, `${namePart.toLowerCase()}${suffix}`, 'commit');
-  } else if (namePart.startsWith('refs/')) {
-    // Exactly this ref, or nothing: --verify takes a full name and applies no
-    // namespace search. The object id it prints is what gets peeled, so the
-    // name is not looked up a second time.
-    const exact = runGit(repoRoot, ['show-ref', '--verify', '--hash', '--', namePart]);
-    const oid = exact === null ? '' : exact.trim();
-    base = FULL_OBJECT_ID.test(oid) ? resolve(repoRoot, `${oid}${suffix}`, 'commit') : null;
-    if (base !== null) refName = namePart;
-  } else if (namePart === '' || namePart === '@') {
-    base = resolve(repoRoot, ref, 'commit');
-  } else {
-    const found = matchingRefs(repoRoot, namePart);
-    if (found === null) {
-      throw new TrustBaseError(
-        `vault-guard: cannot read control inputs from base ref "${ref}": git could not list ` +
-          `the refs of ${repositoryLabel(repoRoot)}. Nothing was scanned.`,
-      );
-    }
-    const candidates = found.map(f => f.refName);
-    // What git itself takes the bare name for. When that is another object
-    // than the one namespaced ref names, there is a ref directly under the git
-    // directory too (HEAD, FETCH_HEAD, ORIG_HEAD), which is one more thing the
-    // name can mean. Compared by object id: --symbolic-full-name prints nothing
-    // for a name with two readings, which is the case that matters here.
-    const own = runGit(repoRoot, ['rev-parse', '--verify', '--quiet', namePart]);
-    if (found.length === 1 && own !== null && own.trim() !== found[0].oid) {
-      candidates.unshift(`${namePart} in the git directory`);
-    }
-    if (candidates.length > 0 && readsAsCommitId(repoRoot, namePart)) {
-      throw new TrustBaseError(
-        `vault-guard: refusing "${ref}" as the trust base: the name is ambiguous in ` +
-          `${repositoryLabel(repoRoot)}. It reads as a shortened commit id and is also the name of ` +
-          `${candidates.join(', ')}, and git takes the ref. Pass the full commit id or the full ref ` +
-          'name (for example refs/remotes/origin/main). Nothing was scanned.',
-      );
-    }
-    if (candidates.length === 1 && candidates[0] === `refs/tags/${namePart}` && startsWithRemote(repoRoot, namePart)) {
-      throw new TrustBaseError(
-        `vault-guard: refusing "${ref}" as the trust base: it is written like a remote branch, no such ` +
-          `branch is in ${repositoryLabel(repoRoot)}, and the only match is the tag ${candidates[0]}. ` +
-          'In CI, fetch the base branch (actions/checkout with fetch-depth: 0). If the tag is meant, ' +
-          'pass its full ref name. Nothing was scanned.',
-      );
-    }
-    if (candidates.length > 1) {
-      throw new TrustBaseError(
-        `vault-guard: refusing "${ref}" as the trust base: the name is ambiguous in ` +
-          `${repositoryLabel(repoRoot)}. It matches ${candidates.length} refs (${candidates.join(', ')}), ` +
-          'and git picks between them by namespace order, a tag before a branch, not by which one ' +
-          'is the base branch. Pass the full ref name (for example refs/remotes/origin/main) or ' +
-          'the base commit id. Nothing was scanned.',
-      );
-    }
-    if (found.length === 1) {
-      base = resolve(repoRoot, `${found[0].oid}${suffix}`, 'commit');
-      if (base !== null) refName = found[0].refName;
-    } else {
-      // No namespaced ref: a ref under the git directory, an abbreviated
-      // object id, or nothing at all. Only one reading exists.
-      base = resolve(repoRoot, ref, 'commit');
-    }
-  }
-
-  if (base === null) {
-    throw new TrustBaseError(
-      `vault-guard: cannot read control inputs from base ref "${ref}": it does ` +
-        `not resolve to a commit in ${repositoryLabel(repoRoot)}, the checkout this ` +
-        'run consulted. Nothing was scanned. In CI, ' +
-        'fetch the base branch (actions/checkout with fetch-depth: 0) before ' +
-        'running the gate.',
-    );
-  }
-
-  const head = resolve(repoRoot, 'HEAD', 'commit');
+  const head = headCommit(repoRoot, ref);
   if (head === null) {
     // No head commit to compare against, so the one property that makes
     // pull-request mode mean anything cannot be established. Fail closed:
@@ -435,6 +461,19 @@ export function resolveTrustBase(repoRoot: string, ref: string): ResolvedTrustBa
       `vault-guard: cannot resolve HEAD to compare against base ref "${ref}": ` +
         `${repositoryLabel(repoRoot)} has no commit at HEAD. Pull-request mode needs ` +
         'both a base commit and a head commit. Nothing was scanned.',
+    );
+  }
+
+  const named = resolveName(repoRoot, ref, name, head);
+  const base = named === null ? null : resolve(repoRoot, `${named.oid}${suffix}`, 'commit');
+
+  if (named === null || base === null) {
+    throw new TrustBaseError(
+      `vault-guard: cannot read control inputs from base ref "${ref}": it does ` +
+        `not resolve to a commit in ${repositoryLabel(repoRoot)}, the checkout this ` +
+        'run consulted. Nothing was scanned. In CI, ' +
+        'fetch the base branch (actions/checkout with fetch-depth: 0) before ' +
+        'running the gate. A shortened commit id is not accepted: pass the full one.',
     );
   }
 
@@ -464,7 +503,7 @@ export function resolveTrustBase(repoRoot: string, ref: string): ResolvedTrustBa
         'Nothing was scanned.',
     );
   }
-  return { name: ref, commit: base, refName };
+  return { name: ref, commit: base, refName: named.refName };
 }
 
 export interface ControlFile {
