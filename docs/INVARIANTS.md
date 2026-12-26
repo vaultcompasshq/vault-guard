@@ -149,8 +149,8 @@ The run step starts in the runner temp, so the scan root is built from
 It is then resolved with `pwd -P` before being handed over, because vault-guard
 anchors a directory scan at its own process cwd: node reports that cwd with
 symlinks resolved, while bash's `cd` keeps the logical path. Hand the scanner a
-logical `/var/...` target while its cwd reads `/private/var/...` and every file
-in the head tree falls outside the target by `path.relative`, so the run scans
+logical `/var/...` target while its cwd reads as that path under `/private`, and
+every file in the head tree falls outside the target by `path.relative`, so the run scans
 **zero files and reports a clean result over nothing**. That is a green check
 that scanned nothing, which is the worst failure shape a gate has.
 
@@ -524,10 +524,11 @@ Test, documentation and locale context (`docs`, `doc`, `website`, `tests`,
 `examples`, `fixtures`, anything ending in `test`, `*.md`) lowers a finding's
 severity. The Action scans an absolute `SCAN_ROOT` and `--staged` hands the
 scanner absolute paths, so a checkout that lives under a directory called
-`docs` (`/home/runner/work/docs/docs`) or `loadtest` (`/tmp/loadtest/repo`)
-made every file in it a docs or test file, and a vendor-shaped key or a PEM
-private key in `src/config.ts` was downgraded to `low` and exited 0. Scanning
-`.` did not show it, which is why it survived.
+`docs` (a GitHub runner checks a repository of that name out at `work/docs/docs`
+under its home directory) or `loadtest` (`/tmp/loadtest/repo`) made every file
+in it a docs or test file, and a vendor-shaped key or a PEM private key in
+`src/config.ts` was downgraded to `low` and exited 0. Scanning `.` did not show
+it, which is why it survived.
 
 **The rule:** context is judged on the file's path relative to a root, and the
 root is, for one scan target, the git work tree containing the target
