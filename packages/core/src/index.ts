@@ -44,6 +44,7 @@ export { climbsOut } from './utils/dot-dot';
 export * from './utils/read-no-follow';
 export { BlobBatchReader, batchCheckBlobs, type BlobCheck } from './utils/blob-reader';
 export { decodeTextBuffer, decodeDiskCopy, mappedWorktreeEncodings, type DecodedDiskCopy } from './utils/text-decode';
+export { linkInWorkingTree } from './utils/moved-path';
 export * from './config';
 export * from './config-validate';
 export * from './baseline';

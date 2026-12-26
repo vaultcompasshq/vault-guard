@@ -37,6 +37,8 @@ import {
   listTrackedIgnoredFiles,
   BINARY_FAMILIES,
   climbsOut,
+  escapePathText,
+  linkInWorkingTree,
   type FailOnThreshold,
   type PullRequestSkips,
   type TrustBaseReport,
@@ -297,6 +299,26 @@ export async function scanCommand(
           return true;
         }
       })();
+      // A pull request can turn the named directory, or one on the way to it,
+      // into a link to somewhere else, and the scan would then not cover what
+      // the caller named. A named file link is judged as the link it is.
+      const link = ((): string | null => {
+        try {
+          return linkInWorkingTree(namedFileLink ? dirname(given) : given, controls.repoRoot);
+        } catch {
+          return null; // Not on disk: reported below, or by the scan itself.
+        }
+      })();
+      if (link !== null) {
+        console.error(
+          chalk.red('❌ Cannot establish the trust base:'),
+          chalk.white(
+            `the scan target ${escapePathText(target)} goes through "${escapePathText(link)}", a symlink in the checkout, so the change being ` +
+              'judged can decide what is scanned. Name the directory it points to. Nothing was scanned.',
+          ),
+        );
+        return COULD_NOT_RUN_EXIT;
+      }
       const abs = namedFileLink ? pathJoin(canonicalPath(dirname(given)), basename(given)) : canonicalPath(given);
       const rel = relative(controls.repoRoot, abs);
       if (climbsOut(rel) || isAbsolute(rel)) {

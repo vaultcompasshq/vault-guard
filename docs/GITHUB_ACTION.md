@@ -201,7 +201,9 @@ explicit `trust-base` ref is only as good as the remote it was fetched from.
 default checkout is the base branch, and a scan of that says nothing about the
 change, so the step exits 2. The same goes for `ref: main`, and for a run with an explicit
 `trust-base`. The `path` input may
-not go through a symlink in the checkout or lead into a submodule either.
+not go through a symlink in the checkout or lead into a submodule either. A
+second checkout is fine: with the base at the root of the workspace and the pull
+request in `pr`, set `path: pr`.
 
 **Retargeting a pull request does not run the check again.** GitHub starts a
 `pull_request` workflow on a change of base branch only when its `types` list

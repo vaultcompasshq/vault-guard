@@ -1020,9 +1020,13 @@ describe('action.yml "Run vault-guard", the base commit of a pull request', () =
     renameSync(path.join(ws, 'app'), path.join(ws, 'lenient'));
     symlinkSync('lenient', path.join(ws, 'app'));
     expectStopped(run(p), 'goes through a symlink in the checkout');
-    const q = pull({ path: 'sub' });
-    writeFileSync(path.join(q.runner.workspace, 'sub', '.git'), 'gitdir: ../.git/modules/sub\n');
-    expectStopped(run(q), 'leads into a submodule');
+    // A repository inside the checkout that is not the pull request's.
+    const q = pull({ path: 'sub', 'trust-base': p.base });
+    const sub = path.join(q.runner.workspace, 'sub');
+    git(sub, 'init', '-q');
+    git(sub, 'commit', '-q', '--allow-empty', '-m', 'other');
+    expectStopped(run(q), 'does not contain this pull request');
+    expectStopped(run(q, { GITHUB_BASE_REF: '', VG_PR_HEAD_SHA: '' }), 'leads into a submodule');
     // The rules are only read from a base in pull-request mode.
     expect(runStepFor(p.runner, { GITHUB_BASE_REF: '' }).status).toBe(0);
   });
@@ -1034,6 +1038,26 @@ describe('action.yml "Run vault-guard", the base commit of a pull request', () =
     mkdirSync(path.join(ws, 'src'), { recursive: true });
     renameSync(path.join(ws, '.git'), path.join(ws, 'src', '.git'));
     expect(run(p).args).toContain(`--trust-base ${p.base}`);
+  });
+
+  it('takes the pull request checked out in a directory of another checkout', () => {
+    // pull_request_target with the base at the root and the change in `pr`.
+    const p = pull({ path: 'pr' });
+    const ws = p.runner.workspace;
+    mkdirSync(path.join(ws, 'pr'), { recursive: true });
+    renameSync(path.join(ws, '.git'), path.join(ws, 'pr', '.git'));
+    git(ws, 'init', '-q');
+    git(ws, 'commit', '-q', '--allow-empty', '-m', 'the base');
+    expect(run(p, { VG_EVENT_NAME: 'pull_request_target' }).args).toContain(`--trust-base ${p.base}`);
+  });
+
+  it('looks for the pull request on an event that has one and no base ref', () => {
+    const p = pull();
+    const none = { GITHUB_BASE_REF: '', VG_EVENT_NAME: 'pull_request_review' };
+    expect(run(p, none).status).toBe(0);
+    const q = pull();
+    git(q.runner.workspace, 'checkout', '-q', '--detach', q.base);
+    expectStopped(run(q, none), 'does not contain this pull request');
   });
 
   it('a planted tag or branch changes nothing', () => {

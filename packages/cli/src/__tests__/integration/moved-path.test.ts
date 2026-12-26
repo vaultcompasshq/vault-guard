@@ -67,6 +67,38 @@ describe('the directory of a pull-request run', () => {
     }
   }, 120_000);
 
+  it('may not name a target that goes through a symlink in the checkout', () => {
+    const { root, base } = repo();
+    git(root, ['mv', 'app', 'app2']);
+    fs.symlinkSync('lenient', path.join(root, 'app'));
+    write(root, 'lenient/other.txt', `token = "${TOKEN}"\n`);
+    fs.symlinkSync('a.txt', path.join(root, 'app2', 'file-link'));
+    commitAll(root, 'move');
+    for (const target of ['app', 'app/other.txt', './app/']) {
+      const r = runFrom(root, root, ['scan', target, '--trust-base', base]);
+      expect(r.out).toContain('goes through "app", a symlink in the checkout');
+      expect(r.code).toBe(2);
+    }
+    // A named file link is judged as the link it is, and a missing name as before.
+    expect(runFrom(root, root, ['scan', 'app2/file-link', 'app2', '--trust-base', base]).out).not.toContain('goes through');
+    expect(runFrom(root, root, ['scan', '.', '--trust-base', base]).code).toBe(1);
+  }, 120_000);
+
+  it('may be a clone inside another checkout', () => {
+    const { work, root, base } = repo();
+    write(root, 'app/leak.txt', `token = "${TOKEN}"\n`);
+    commitAll(root, 'leak');
+    const outer = path.join(work, 'outer-clone');
+    fs.mkdirSync(outer);
+    initRepo(outer);
+    write(outer, 'a.txt', 'ok\n');
+    commitAll(outer, 'base');
+    fs.cpSync(root, path.join(outer, 'pr'), { recursive: true });
+    const r = runCli(['scan', '.', '--trust-base', base], path.join(outer, 'pr'));
+    expect(`${r.stdout}${r.stderr}`).toContain('github-token');
+    expect(r.code).toBe(1);
+  }, 120_000);
+
   it('may not be a submodule', () => {
     const { work, root } = repo();
     const outer = path.join(work, 'outer-repo');

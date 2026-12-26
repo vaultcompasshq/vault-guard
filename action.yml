@@ -808,7 +808,7 @@ runs:
 
         # The rules come from the scan path's own directory and the ones above
         # it, so in pull-request mode the change may not decide where that path
-        # leads: no symlink and no submodule on the way to it. Only inside a
+        # leads: no symlink on the way to it, and no submodule. Only inside a
         # repository, because nothing outside one is part of a change:
         # actions/checkout with `path: src` puts a .git there and is fine.
         if [[ "${VG_TRUST_BASE}" != "auto" || -n "${GITHUB_BASE_REF:-}" ]]; then
@@ -823,8 +823,11 @@ runs:
               could_not_run 'the path input goes through a symlink in the checkout, and a pull request can change where it leads. Name the directory it points to.'
             fi
             if [[ -e "${STEP}/.git" || -L "${STEP}/.git" ]]; then
-              if (( IN_REPO )); then
-                could_not_run 'the path input leads into a submodule or another repository inside the checkout, and a pull request can change which one. Scan it in its own pull requests.'
+              # On a pull request the check below decides instead: the
+              # repository scanned has to contain the pull request's own
+              # commit. A second checkout of it does, and a submodule cannot.
+              if (( IN_REPO )) && [[ -z "${VG_PR_HEAD_SHA:-}" ]]; then
+                could_not_run 'the path input leads into a submodule or another repository inside the checkout, and a change can decide which one. Scan it in its own checkout.'
               fi
               IN_REPO=1
             fi
@@ -891,8 +894,9 @@ runs:
         # events, which are the ones where the tree being scanned belongs to
         # the author rather than to the repository.
         TRUST_ARGS=()
-        # On every pull request, an explicit trust base included.
-        if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+        # On every pull request, an explicit trust base included, and on the
+        # events that carry one with no base ref, such as a review.
+        if [[ -n "${GITHUB_BASE_REF:-}" || -n "${VG_PR_HEAD_SHA:-}" ]]; then
           base_git() {
             GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/vault-guard-no-grafts \
               git -c safe.bareRepository=explicit -c core.useReplaceRefs=false -c core.commitGraph=false -c diff.relative=false "$@"
