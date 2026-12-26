@@ -587,9 +587,8 @@ describe('action.yml runs the installed scanner and nothing else', () => {
       argvFor({ 'sarif-output': 'args.txt', ...inputs }, env);
 
     expect(invoke({})).not.toContain('--trust-base');
-    expect(invoke({ GITHUB_BASE_REF: 'main' }, { 'trust-base': 'origin/release' })).toContain(
-      '--trust-base origin/release',
-    );
+    // An explicit input is passed off a pull request too.
+    expect(invoke({}, { 'trust-base': 'origin/release' })).toContain('--trust-base origin/release');
   });
 
   it('refuses a scan path that resolves outside the workspace through a symlink', () => {
@@ -948,8 +947,8 @@ describe('action.yml "Run vault-guard", the base commit of a pull request', () =
     const p = pull();
     git(p.runner.workspace, 'checkout', '-q', '--detach', p.head);
     expectStopped(run(p, { VG_PR_BASE_SHA: 'a'.repeat(40) }), 'fetch-depth: 0');
-    expectStopped(run(p, { VG_PR_BASE_SHA: '' }), 'not both a base and a head commit');
-    expectStopped(run(p, { VG_PR_BASE_SHA: 'main' }), 'not both a base and a head commit');
+    expectStopped(run(p, { VG_PR_BASE_SHA: '' }), 'no base commit');
+    expectStopped(run(p, { VG_PR_BASE_SHA: 'main' }), 'no base commit');
   });
 
   it('stops when the checkout does not contain the pull request', () => {
@@ -968,8 +967,8 @@ describe('action.yml "Run vault-guard", the base commit of a pull request', () =
     const says = git(q.runner.workspace, 'commit-tree', '-m', `x\n\nparent ${q.head}`, `${q.base}^{tree}`);
     git(q.runner.workspace, 'checkout', '-q', '--detach', says);
     expectStopped(run(q), 'does not contain this pull request');
-    expectStopped(run(q, { VG_PR_HEAD_SHA: '' }), 'not both a base and a head commit');
-    expectStopped(run(q, { VG_PR_HEAD_SHA: 'main' }), 'not both a base and a head commit');
+    expectStopped(run(q, { VG_PR_HEAD_SHA: '' }), 'no head commit');
+    expectStopped(run(q, { VG_PR_HEAD_SHA: 'main' }), 'no head commit');
   });
 
   it('a branch with commits on top of the head still contains it', () => {
@@ -1067,8 +1066,13 @@ describe('action.yml "Run vault-guard", the base commit of a pull request', () =
     expectStopped(run(q), 'holds HEAD and refs (or commondir)');
   });
 
-  it('an explicit input is passed as it is, with no lookup', () => {
+  it('an explicit input is passed as it is, once the pull request is what is checked out', () => {
     const p = pull({ 'trust-base': 'refs/remotes/origin/release' });
-    expect(run(p, { VG_PR_HEAD_SHA: '', VG_PR_BASE_SHA: '' }).args).toContain('--trust-base refs/remotes/origin/release');
+    expect(run(p, { VG_PR_BASE_SHA: '' }).args).toContain('--trust-base refs/remotes/origin/release');
+    const q = pull({ 'trust-base': 'refs/remotes/origin/release' });
+    git(q.runner.workspace, 'checkout', '-q', '--detach', q.base);
+    expectStopped(run(q), 'does not contain this pull request');
+    // Not a pull request: nothing to contain.
+    expect(run(q, { GITHUB_BASE_REF: '', VG_PR_HEAD_SHA: '' }).args).toContain('--trust-base refs/remotes/origin/release');
   });
 });

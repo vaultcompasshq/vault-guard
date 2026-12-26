@@ -2427,7 +2427,7 @@ A ref in the checkout never chooses it: when a workflow checks out a fork,
 compared: a config or baseline in the scan path's directory or above it that
 differs is exit 2. The pull request's head commit has to be HEAD, a parent of
 HEAD or an ancestor of it: otherwise the pull request is not what is checked out,
-and the step is exit 2.
+and the step is exit 2, with an explicit `trust-base` input as well.
 
 The rules are looked for from the run's directory upward, so the change may not
 decide which directory that is. With `--trust-base`, a run whose directory was
@@ -2447,7 +2447,10 @@ either name can show the other's commit. Only a full commit id is safe there.
 `HEAD~1` on a pull request is a commit the pull request chose; it is for local
 use. A process sees its own directory with every symlink resolved, so the CLI
 knows of one only from `PWD`: a CI step that is started inside a linked directory
-is not noticed. Start it at the root of the checkout.
+is not noticed. Start it at the root of the checkout. When a workflow checks out
+a fork, the comparison that notices newer rules looks at the fork's branch: the
+run still uses the base commit of the event, but a rule added to the base branch
+after it is not noticed. The default checkout does not have this limit.
 
 ## The repository is the one a `.git` entry names
 

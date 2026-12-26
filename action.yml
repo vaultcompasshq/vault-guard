@@ -891,49 +891,55 @@ runs:
         # events, which are the ones where the tree being scanned belongs to
         # the author rather than to the repository.
         TRUST_ARGS=()
+        # On every pull request, an explicit trust base included.
+        if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+          base_git() {
+            GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/vault-guard-no-grafts \
+              git -c safe.bareRepository=explicit -c core.useReplaceRefs=false -c core.commitGraph=false -c diff.relative=false "$@"
+          }
+          # Git takes a directory holding HEAD, objects and refs, or HEAD and
+          # a commondir file, for a repository, and a pull request can commit
+          # those. The setting above stops that from git 2.38; this does on
+          # any version.
+          LOOK="$(pwd -P)"
+          while [[ ! -e "${LOOK}/.git" ]]; do
+            if [[ -e "${LOOK}/HEAD" || -L "${LOOK}/HEAD" ]] &&
+              [[ -e "${LOOK}/refs" || -L "${LOOK}/refs" || -e "${LOOK}/commondir" || -L "${LOOK}/commondir" || -n "${GIT_COMMON_DIR:-}" ]]; then
+              could_not_run 'a directory on the scan path holds HEAD and refs (or commondir), so git can read it as a repository of its own. Remove those files, or scan from the root of the checkout.'
+            fi
+            if [[ "${LOOK}" == "/" ]]; then break; fi
+            LOOK="$(dirname "${LOOK}")"
+          done
+          if [[ ! "${VG_PR_HEAD_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            could_not_run 'the event names a base branch and no head commit, so whether the pull request is checked out is not known.'
+          fi
+          # The pull request has to be what is checked out. On
+          # pull_request_target the default checkout is the base branch, and
+          # a scan of that says nothing about the change. A parent is read
+          # from the commit itself, so a shallow clone answers too.
+          if ! HEAD_ID="$(base_git rev-parse --verify --quiet 'HEAD^{commit}')" ||
+            ! HEAD_TEXT="$(base_git cat-file commit "${HEAD_ID}")"; then
+            could_not_run 'git could not read the checked-out commit.'
+          fi
+          PARENTS=()
+          while IFS= read -r LINE; do
+            if [[ -z "${LINE}" ]]; then break; fi
+            if [[ "${LINE}" == "parent "* ]]; then PARENTS+=("${LINE#parent }"); fi
+          done <<< "${HEAD_TEXT}"
+          HAS_HEAD=0
+          for ID in "${HEAD_ID}" ${PARENTS[@]+"${PARENTS[@]}"}; do
+            if [[ "${ID}" == "${VG_PR_HEAD_SHA}" ]]; then HAS_HEAD=1; fi
+          done
+          if (( HAS_HEAD == 0 )) && ! base_git merge-base --is-ancestor "${VG_PR_HEAD_SHA}" "${HEAD_ID}" 2>/dev/null; then
+            could_not_run "the checked-out commit does not contain this pull request (its head is ${VG_PR_HEAD_SHA}). Check out the pull request's merge or head commit, with fetch-depth: 0."
+          fi
+        fi
         if [[ "${VG_TRUST_BASE}" == "auto" ]]; then
           if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
             # A commit id, never a name: a name is looked up in the checkout,
             # and an id is the same commit wherever it is read.
-            base_git() {
-              GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/vault-guard-no-grafts \
-                git -c safe.bareRepository=explicit -c core.useReplaceRefs=false -c core.commitGraph=false -c diff.relative=false "$@"
-            }
-            # Git takes a directory holding HEAD, objects and refs, or HEAD and
-            # a commondir file, for a repository, and a pull request can commit
-            # those. The setting above stops that from git 2.38; this does on
-            # any version.
-            LOOK="$(pwd -P)"
-            while [[ ! -e "${LOOK}/.git" ]]; do
-              if [[ -e "${LOOK}/HEAD" || -L "${LOOK}/HEAD" ]] &&
-                [[ -e "${LOOK}/refs" || -L "${LOOK}/refs" || -e "${LOOK}/commondir" || -L "${LOOK}/commondir" || -n "${GIT_COMMON_DIR:-}" ]]; then
-                could_not_run 'a directory on the scan path holds HEAD and refs (or commondir), so git can read it as a repository of its own. Remove those files, or scan from the root of the checkout.'
-              fi
-              if [[ "${LOOK}" == "/" ]]; then break; fi
-              LOOK="$(dirname "${LOOK}")"
-            done
-            if [[ ! "${VG_PR_BASE_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ || ! "${VG_PR_HEAD_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-              could_not_run 'the event names a base branch and not both a base and a head commit. Pass the base in the trust-base input.'
-            fi
-            # The pull request has to be what is checked out. On
-            # pull_request_target the default checkout is the base branch, and
-            # a scan of that says nothing about the change. A parent is read
-            # from the commit itself, so a shallow clone answers too.
-            if ! HEAD_ID="$(base_git rev-parse --verify --quiet 'HEAD^{commit}')" ||
-              ! HEAD_TEXT="$(base_git cat-file commit "${HEAD_ID}")"; then
-              could_not_run 'git could not read the checked-out commit.'
-            fi
-            PARENTS=()
-            while IFS= read -r LINE; do
-              if [[ -z "${LINE}" ]]; then break; fi
-              if [[ "${LINE}" == "parent "* ]]; then PARENTS+=("${LINE#parent }"); fi
-            done <<< "${HEAD_TEXT}"
-            HAS_HEAD=0
-            for ID in "${HEAD_ID}" ${PARENTS[@]+"${PARENTS[@]}"}; do
-              if [[ "${ID}" == "${VG_PR_HEAD_SHA}" ]]; then HAS_HEAD=1; fi
-            done
-            if (( HAS_HEAD == 0 )) && ! base_git merge-base --is-ancestor "${VG_PR_HEAD_SHA}" "${HEAD_ID}" 2>/dev/null; then
-              could_not_run "the checked-out commit does not contain this pull request (its head is ${VG_PR_HEAD_SHA}). Check out the pull request's merge or head commit, with fetch-depth: 0."
+            if [[ ! "${VG_PR_BASE_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+              could_not_run 'the event names a base branch and no base commit. Pass the base in the trust-base input.'
             fi
             # The ref itself, never a lookup of its name. A ref can only stop
             # the run here, never choose what it reads: when the workflow

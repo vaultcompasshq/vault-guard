@@ -199,7 +199,8 @@ explicit `trust-base` ref is only as good as the remote it was fetched from.
 
 **The pull request has to be what is checked out.** On `pull_request_target` the
 default checkout is the base branch, and a scan of that says nothing about the
-change, so the step exits 2. The same goes for `ref: main`. The `path` input may
+change, so the step exits 2. The same goes for `ref: main`, and for a run with an explicit
+`trust-base`. The `path` input may
 not go through a symlink in the checkout or lead into a submodule either.
 
 **Retargeting a pull request does not run the check again.** GitHub starts a
