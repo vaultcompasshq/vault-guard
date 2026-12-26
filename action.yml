@@ -868,13 +868,14 @@ runs:
               GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/vault-guard-no-grafts \
                 git -c safe.bareRepository=explicit -c core.useReplaceRefs=false -c core.commitGraph=false -c diff.relative=false "$@"
             }
-            # Git takes a directory holding HEAD, objects and refs for a
-            # repository, and a pull request can commit those. The setting
+            # Git takes a directory holding HEAD, objects and refs, or HEAD and
+            # a commondir file, for a repository, and a pull request can commit those. The setting
             # above stops that from git 2.38; this does on any version.
             LOOK="$(pwd -P)"
             while [[ ! -e "${LOOK}/.git" ]]; do
-              if [[ -e "${LOOK}/HEAD" && -e "${LOOK}/objects" && -e "${LOOK}/refs" ]]; then
-                could_not_run 'a directory on the scan path holds HEAD, objects and refs, so git would read it as a repository of its own. Remove those files, or scan from the root of the checkout.'
+              if [[ -e "${LOOK}/HEAD" || -L "${LOOK}/HEAD" ]] &&
+                [[ -e "${LOOK}/refs" || -L "${LOOK}/refs" || -e "${LOOK}/commondir" || -L "${LOOK}/commondir" || -n "${GIT_COMMON_DIR:-}" ]]; then
+                could_not_run 'a directory on the scan path holds HEAD and refs (or commondir), so git can read it as a repository of its own. Remove those files, or scan from the root of the checkout.'
               fi
               if [[ "${LOOK}" == "/" ]]; then break; fi
               LOOK="$(dirname "${LOOK}")"

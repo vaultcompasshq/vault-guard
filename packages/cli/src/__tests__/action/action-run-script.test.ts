@@ -984,7 +984,13 @@ describe('action.yml "Run vault-guard", the base commit of a pull request', () =
     for (const name of ['HEAD', 'objects', 'refs']) {
       cpSync(path.join(p.runner.dir, 'bare', name), path.join(sub, name), { recursive: true });
     }
-    expectStopped(run(p), 'holds HEAD, objects and refs');
+    expectStopped(run(p), 'holds HEAD and refs (or commondir)');
+    // The other layout git accepts: HEAD, and a file saying where the rest is.
+    const q = pull({ path: 'sub' });
+    const other = path.join(q.runner.workspace, 'sub');
+    cpSync(path.join(p.runner.dir, 'bare', 'HEAD'), path.join(other, 'HEAD'));
+    writeFileSync(path.join(other, 'commondir'), '../common\n');
+    expectStopped(run(q), 'holds HEAD and refs (or commondir)');
   });
 
   it('an explicit input is passed as it is, with no lookup', () => {

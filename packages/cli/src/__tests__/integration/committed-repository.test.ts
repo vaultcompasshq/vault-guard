@@ -23,7 +23,7 @@ interface Planted {
 }
 
 /** `sub/` holds a leak and, when planted, a repository whose HEAD is clean. */
-function fixture(plant: boolean): Planted {
+function fixture(plant: boolean, layout: 'whole' | 'commondir' = 'whole'): Planted {
   const work = tmpDir('vg-committed-repo-');
   dirs.push(work);
   const root = path.join(work, 'real');
@@ -49,11 +49,18 @@ function fixture(plant: boolean): Planted {
     git(bare, ['config', 'core.bare', 'false']);
     git(bare, ['config', 'core.worktree', '.']);
     git(bare, ['config', 'core.fsmonitor', `touch ${marker}; false`]);
+    // `commondir`: HEAD stays in sub/, the rest is one directory further down.
+    const rest = layout === 'whole' ? sub : path.join(sub, 'common');
     for (const name of ['HEAD', 'config', 'objects', 'refs', 'packed-refs']) {
       const from = path.join(bare, name);
-      if (fs.existsSync(from)) fs.cpSync(from, path.join(sub, name), { recursive: true });
+      if (fs.existsSync(from)) fs.cpSync(from, path.join(rest, name), { recursive: true });
     }
-    write(root, 'sub/refs/keep', '');
+    write(rest, 'refs/keep', '');
+    if (layout === 'commondir') {
+      fs.cpSync(path.join(bare, 'HEAD'), path.join(sub, 'HEAD'));
+      write(sub, 'commondir', 'common\n');
+      expect(git(sub, ['rev-parse', '--git-dir']).trim()).not.toBe(git(root, ['rev-parse', '--absolute-git-dir']).trim());
+    }
     git(root, ['add', '-A', '-f']);
     git(root, ['commit', '-qm', 'more']);
   }
@@ -70,12 +77,12 @@ const modes = (base: string): Array<[string, string[]]> => [
 ];
 
 describe('a repository made of committed files', () => {
-  it('is never used: every mode stops, says which directory, and runs nothing from it', () => {
-    const p = fixture(true);
+  it.each(['whole', 'commondir'] as const)('is never used (%s): every mode stops, says which directory, and runs nothing from it', layout => {
+    const p = fixture(true, layout);
     for (const [mode, args] of modes(p.base)) {
       const r = runCli(args, p.sub);
       expect({ mode, code: r.code }).toEqual({ mode, code: 2 });
-      expect(r.stdout + r.stderr).toContain('holds HEAD, objects and refs');
+      expect(r.stdout + r.stderr).toContain('holds HEAD and refs (or commondir)');
       expect(r.stdout + r.stderr).not.toContain('SUCCESS');
       expect({ mode, ran: fs.existsSync(p.marker) }).toEqual({ mode, ran: false });
     }

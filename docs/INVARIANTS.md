@@ -2440,10 +2440,11 @@ use.
 ## The repository is the one a `.git` entry names
 
 **The rule:** git also accepts a directory that holds `HEAD`, `objects` and
-`refs` as a repository, and those can be ordinary committed files with a
-`config` beside them. No mode uses one. Before the first git call in a
-directory, every directory up to the nearest `.git` is checked, and one that
-holds the three is exit 2 with its path. Every git call also carries
+`refs`, or `HEAD` and a `commondir` file, as a repository, and those can be
+ordinary committed files with a `config` beside them. No mode uses one. Before
+the first git call in a directory, every directory up to the nearest `.git` is
+checked, and one that holds `HEAD` with `refs` or `commondir` is exit 2 with its
+path. Every git call also carries
 `safe.bareRepository=explicit`, which git reads from 2.38. A repository named by
 `GIT_DIR` (a hook's) is used as before.
 
