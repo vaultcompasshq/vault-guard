@@ -171,6 +171,17 @@ function loadAction(actionPath) {
       if (expression === 'github.base_ref') {
         return typeof ctx.baseRef === 'string' ? ctx.baseRef : '';
       }
+      // The rest of the pull request event, empty unless the caller sets it.
+      const event = {
+        'github.event_name': 'eventName',
+        'github.sha': 'eventSha',
+        'github.event.pull_request.head.sha': 'headSha',
+        'github.event.pull_request.base.sha': 'baseSha',
+      };
+      if (expression in event) {
+        const value = ctx[event[expression]];
+        return typeof value === 'string' ? value : '';
+      }
       throw new Error(`the harness cannot evaluate the expression ${expression}`);
     });
   }

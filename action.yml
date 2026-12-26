@@ -80,10 +80,13 @@ inputs:
       gets scanned, so a pull request cannot turn the scanner off in the same
       commit that carries the secret.
 
-      `auto` (the default) passes
-      `--trust-base refs/remotes/origin/$GITHUB_BASE_REF` when
+      `auto` (the default) passes the base commit as a full commit id when
       `GITHUB_BASE_REF` is set, which is exactly the pull-request events, and
-      passes nothing otherwise. Any other value is used as the ref verbatim and
+      passes nothing otherwise. The commit is the one GitHub merged the pull
+      request onto when that merge is checked out, and the event's base commit
+      in every other case. If the config or the baseline on the base branch has
+      changed since, the step exits 2 and asks for the branch to be updated.
+      Any other value is used as the ref verbatim and
       must be 1..200 chars of `[A-Za-z0-9._/@^~-]`, and must not begin with
       `-`, so it cannot be read as an option by git. Give a full ref name
       (`refs/remotes/origin/main`) or a full commit id. A bare tag name, a
@@ -737,6 +740,12 @@ runs:
         VG_FORMAT: ${{ inputs.format }}
         VG_SARIF_OUTPUT: ${{ inputs.sarif-output }}
         VG_TRUST_BASE: ${{ inputs.trust-base }}
+        # From the event GitHub sent, not from the checkout.
+        GITHUB_BASE_REF: ${{ github.base_ref }}
+        VG_EVENT_NAME: ${{ github.event_name }}
+        VG_EVENT_SHA: ${{ github.sha }}
+        VG_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        VG_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
 
@@ -847,10 +856,62 @@ runs:
         TRUST_ARGS=()
         if [[ "${VG_TRUST_BASE}" == "auto" ]]; then
           if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
-            # The full ref name, never the short `origin/<base>`: a short name
-            # is looked up across several namespaces, and the base must be
-            # the remote-tracking branch and nothing else.
-            TRUST_ARGS=(--trust-base "refs/remotes/origin/${GITHUB_BASE_REF}")
+            # A commit id, never a name: a name is looked up in the checkout,
+            # and an id is the same commit wherever it is read.
+            could_not_run() {
+              printf '::error::vault-guard could not run (exit 2): %s Nothing was scanned.\n' "$1"
+              echo "results_file=" >> "${GITHUB_OUTPUT}"
+              echo "exit_code=2" >> "${GITHUB_OUTPUT}"
+              exit 2
+            }
+            base_git() {
+              GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/vault-guard-no-grafts \
+                git -c core.useReplaceRefs=false -c core.commitGraph=false -c diff.relative=false "$@"
+            }
+            if [[ ! "${VG_PR_BASE_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+              could_not_run 'the event names a base branch and no base commit. Pass the base in the trust-base input.'
+            fi
+            BASE_COMMIT="${VG_PR_BASE_SHA}"
+            BASE_FROM='the base commit in the pull request event'
+            # The commit GitHub merged this pull request onto, when its merge
+            # is what is checked out. Only then: a head commit can be a merge
+            # too, and its parents are the author's choice.
+            if [[ "${VG_EVENT_NAME}" == "pull_request" ]]; then
+              if ! HEAD_LINE="$(base_git rev-list --parents --max-count=1 HEAD --)"; then
+                could_not_run 'git could not read the checked-out commit.'
+              fi
+              read -r -a HEAD_IDS <<< "${HEAD_LINE}"
+              if (( ${#HEAD_IDS[@]} == 3 )) && [[ "${HEAD_IDS[0]}" == "${VG_EVENT_SHA}" && "${HEAD_IDS[2]}" == "${VG_PR_HEAD_SHA}" ]]; then
+                BASE_COMMIT="${HEAD_IDS[1]}"
+                BASE_FROM='the commit GitHub merged this pull request onto'
+              fi
+            fi
+            if ! base_git cat-file -e "${BASE_COMMIT}^{commit}" 2>/dev/null; then
+              could_not_run "the base commit ${BASE_COMMIT} is not in the checkout. Set fetch-depth: 0 on actions/checkout."
+            fi
+            # The base branch may have moved on since. When its rules did too,
+            # a run by the older ones is not the answer the branch now wants.
+            # A ref can only stop the run here, never choose what it reads.
+            BASE_REF_NAME="refs/remotes/origin/${GITHUB_BASE_REF}"
+            if ! BASE_REFS="$(base_git for-each-ref --format='%(objectname) %(refname)' "${BASE_REF_NAME}")"; then
+              could_not_run 'git could not list the refs of the checkout.'
+            fi
+            while read -r TIP_ID TIP_NAME; do
+              if [[ "${TIP_NAME}" != "${BASE_REF_NAME}" || "${TIP_ID}" == "${BASE_COMMIT}" ]]; then
+                continue
+              fi
+              if ! RULES="$(base_git diff-tree -r --no-renames --name-only "${BASE_COMMIT}" "${TIP_ID}" -- \
+                ':(top,glob,icase)**/.vault-guard.json' \
+                ':(top,glob,icase)**/.vault-guard.local.json' \
+                ':(top,glob,icase)**/.vault-guard.baseline.json')"; then
+                could_not_run 'git could not compare the base commit with the base branch.'
+              fi
+              if [[ -n "${RULES}" ]]; then
+                could_not_run "the vault-guard config or baseline on ${GITHUB_BASE_REF} has changed since this pull request was last merged with it. Update this branch from ${GITHUB_BASE_REF} and push."
+              fi
+            done <<< "${BASE_REFS}"
+            printf 'vault-guard: base branch %s, read at commit %s (%s)\n' "${GITHUB_BASE_REF}" "${BASE_COMMIT}" "${BASE_FROM}"
+            TRUST_ARGS=(--trust-base "${BASE_COMMIT}")
           fi
         else
           TRUST_ARGS=(--trust-base "${VG_TRUST_BASE}")

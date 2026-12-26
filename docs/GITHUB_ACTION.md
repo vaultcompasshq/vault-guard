@@ -98,7 +98,7 @@ judge.
 | `path`         | `.`                         | Subdirectory to scan, relative to workspace root. Must not begin with `-`, contain `..`, or resolve outside the workspace through a symlink. |
 | `format`       | `sarif`                     | `sarif`, `json`, or `text`. |
 | `sarif-output` | `vault-guard-results.sarif` | Output file path **under** `GITHUB_WORKSPACE`. May not resolve under `.github/`, and may not resolve through a symlink at the file or at any directory on the way to it. |
-| `trust-base`   | `auto`                      | Pull-request mode. `auto` passes `--trust-base refs/remotes/origin/$GITHUB_BASE_REF` when that variable is set; any other value is used as the ref, and should be a full ref name or a full commit id: a bare tag name, a shortened commit id and a short name that matches more than one ref are refused. There is deliberately no value that turns it off. |
+| `trust-base`   | `auto`                      | Pull-request mode. `auto` passes the base commit as a full commit id on a pull request (see [Pull requests](#pull-requests)); any other value is used as the ref, and should be a full ref name or a full commit id: a bare tag name, a shortened commit id and a short name that matches more than one ref are refused. There is deliberately no value that turns it off. |
 
 ### `version: latest` is refused
 
@@ -188,6 +188,19 @@ set only there. The ref reaches the CLI through the step's `env` block and a
 bash array, never by substituting a `${{ }}` expression into a `run` body:
 expressions are textual substitution performed before the shell parses the
 script, which is how a crafted branch name would become a command.
+
+**What `auto` passes is a commit id, not a branch name.** On `pull_request`,
+when the commit checked out is the merge GitHub built, the base is the commit
+it merged the pull request onto. In every other case (a checkout of the head
+commit, `pull_request_target`) it is the base commit the event names. The log
+shows the branch name beside the commit.
+
+The base branch can move after that. If `.vault-guard.json`,
+`.vault-guard.local.json` or `.vault-guard.baseline.json` differs between that
+commit and the base branch in the checkout, the step exits 2 and says to update
+the branch. **An open pull request therefore goes red when the rules on its base
+branch change, until it is updated.** Other changes on the base branch do not
+affect it.
 
 **There is no `trust-base` value that turns pull-request mode off**, and that is
 a decision rather than an omission. On a same-repo `pull_request` event GitHub

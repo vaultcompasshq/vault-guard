@@ -523,9 +523,11 @@ a directory, so a `.vault-guard.local.json` added beside an existing
 `.vault-guard.json` never wins; deleting the committed file in the same commit
 is what hands the run to the added one.
 
-The Action passes `--trust-base refs/remotes/origin/$GITHUB_BASE_REF` on
-pull-request events by default, through the step's `env` block rather than by
-substituting an expression into a shell script. You can run the same judgment
+On pull-request events the Action passes `--trust-base` with a full commit id:
+the commit GitHub merged the pull request onto, or the event's base commit when
+that merge is not what is checked out. If the config or the baseline on the base
+branch has changed since then, the step exits 2 and asks you to update the
+branch, so a re-run never passes by older rules. You can run the same judgment
 locally:
 
 ```bash
