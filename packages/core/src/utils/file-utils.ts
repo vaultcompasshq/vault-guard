@@ -6,7 +6,7 @@ import ignore from 'ignore';
 import { DiagnosticBus } from '../diagnostics';
 import { GitError } from '../errors';
 import { inspectWorktree, wantsWorktreeCopy, type TrackedEntry } from './content-source';
-import { fileSetGitEnv } from './git-env';
+import { GIT_PINS, fileSetGitEnv } from './git-env';
 import { climbsOut } from './dot-dot';
 import { PathListingError, decodeDirEntryName, decodeListing, escapePathText } from './git-paths';
 
@@ -788,7 +788,7 @@ function canonicalPath(p: string): string {
  * that cannot get it has not established anything about the tree.
  */
 function runFileSetGit(cwd: string, args: string[], bus?: DiagnosticBus): string {
-  const argv = ['-c', 'core.quotePath=false', ...args];
+  const argv = [...GIT_PINS, '-c', 'core.quotePath=false', ...args];
   // Read as bytes and decoded only once known to be valid UTF-8
   // (utils/git-paths.ts): these listings are the file set, and a path that
   // decodes with a replaced character could not be told from another.

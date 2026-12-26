@@ -2413,10 +2413,11 @@ the object id and never to the name.
 Refused, each with what to pass instead: a name only a tag has, a shortened
 commit id, a `git describe` name, `FETCH_HEAD` and its kind, `@` and `@{...}`,
 the name of a remote alone, a name starting `heads/`, `tags/` or `remotes/`, a
-local branch written like a remote one (`origin/release`) when the remote one is
-missing, and `refs/remotes/<remote>/HEAD` when it is not a symbolic ref. A git
-call that fails is exit 2, never "no such ref". The Action passes
-`refs/remotes/origin/<base>`.
+local branch written like a remote one (`origin/release`, or any configured
+remote) when the remote one is missing, and `refs/remotes/<remote>/HEAD` when it
+is not a symbolic ref. A git call that fails is exit 2, never "no such ref", an absent file or a different
+tree. Replace refs, grafts and the commit-graph file are not read. The Action
+passes `refs/remotes/origin/<base>`.
 
 **Enforced by:** `resolveTrustBase`, `resolveName` and `loadTrustedControls` in
 `packages/core/src/trust-base.ts`; `trust-base-ref.test.ts`;

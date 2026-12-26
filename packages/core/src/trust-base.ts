@@ -24,7 +24,7 @@
  * Three rules hold everything here together, and they are the same three the
  * sibling gate settled on, deliberately:
  *
- *  - READS ONLY, AND NEVER INTO THE REPOSITORY. `git ls-tree`, `git show`,
+ *  - READS ONLY, AND NEVER INTO THE REPOSITORY. `git ls-tree`, `git cat-file`,
  *    `git ls-files` and `git rev-parse`, all of which only read. No checkout
  *    switch, no stash, no temporary worktree, no write of any kind. A scanner
  *    that moved the user's HEAD to do its job would be a worse bug than the
@@ -51,7 +51,7 @@ import { listConfigSearchDirs, parseConfigText, type VaultGuardConfig } from './
 import { BASELINE_FILENAME, parseBaselineText, type BaselineEntry } from './baseline';
 import { DEFAULT_ENTROPY_THRESHOLD } from './utils/entropy';
 import { DEFAULT_FAIL_ON, isFailOnThreshold, type FailOnThreshold } from './utils/fail-on';
-import { fileSetGitEnv } from './utils/git-env';
+import { GIT_PINS, fileSetGitEnv } from './utils/git-env';
 import { climbsOut } from './utils/dot-dot';
 import {
   PathListingError,
@@ -71,12 +71,7 @@ const FORCED_GIT_CONFIG = [
   'diff.relative=false',
   '-c',
   'core.quotePath=false',
-  // Outranks the same key in the repository's own config, which outranks the
-  // environment variable. A commit-graph file also holds parents of its own.
-  '-c',
-  'core.useReplaceRefs=false',
-  '-c',
-  'core.commitGraph=false',
+  ...GIT_PINS,
 ];
 
 /** The two config filenames, in the order {@link loadConfig} tries them. */
@@ -309,10 +304,24 @@ function listRefs(repoRoot: string, ref: string, wanted: string[]): ListedRef[] 
  * "HEAD": before the first commit that falls through to a tag of that name.
  */
 function headCommit(repoRoot: string, ref: string): string | null {
-  const branch = runGit(repoRoot, ['symbolic-ref', '-q', 'HEAD']);
-  if (branch === null) return resolve(repoRoot, 'HEAD', 'commit');
-  const listed = listRefs(repoRoot, ref, [branch.trim()]);
-  return listed.length === 1 ? resolve(repoRoot, listed[0].oid, 'commit') : null;
+  const branch = spawnSync('git', [...FORCED_GIT_CONFIG, 'symbolic-ref', '-q', 'HEAD'], {
+    cwd: repoRoot,
+    env: fileSetGitEnv(),
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  // Exit 1 is git's answer for "HEAD is detached"; anything else is a failure.
+  if (branch.status === 1) return resolve(repoRoot, 'HEAD', 'commit');
+  if (branch.status !== 0) {
+    throw new TrustBaseError(
+      `vault-guard: cannot read control inputs from base ref "${ref}": git could not read HEAD in ` +
+        `${repositoryLabel(repoRoot)}. Nothing was scanned.`,
+    );
+  }
+  // The full name, and no other place. Not the listing: on a disk that ignores
+  // case, HEAD can spell its branch differently from the way it is listed.
+  const oid = runGit(repoRoot, ['show-ref', '--verify', '--hash', branch.stdout.trim()]);
+  return oid === null ? null : resolve(repoRoot, oid.trim(), 'commit');
 }
 
 /** `refs/remotes/<remote>/HEAD` as a plain ref is a branch somebody named HEAD. */
@@ -347,7 +356,8 @@ function resolveName(
     if (name.length !== head.length) {
       throw refuse(
         ref,
-        `it has ${name.length} digits, and commit ids in this repository have ${head.length}.`,
+        `it has ${name.length} digits, and commit ids in this repository have ${head.length}. ` +
+          PASS_A_FULL_NAME,
       );
     }
     return { oid: name.toLowerCase(), refName: null };
@@ -362,7 +372,10 @@ function resolveName(
 
   // Before any ref is listed: a branch may carry any of these names, and must
   // not be what they mean.
-  if (name === '@' || /^[A-Z_]*_HEAD$/.test(name) || /^(?:heads|tags|remotes)\//.test(name)) {
+  if (name === '@') {
+    throw refuse(ref, 'it is another spelling of HEAD. Pass HEAD, with a parent step such as HEAD~1.');
+  }
+  if (/^[A-Z0-9_]*_HEAD$/.test(name) || /^(?:heads|tags|remotes)\//.test(name)) {
     throw refuse(ref, `git looks for "${name}" in more than one place. ${PASS_A_FULL_NAME}`);
   }
   const remoteList = runGit(repoRoot, ['remote']);
@@ -379,7 +392,13 @@ function resolveName(
     `refs/remotes/${name}`,
     `refs/tags/${name}`,
   ]);
-  if (found.length === 0) return null;
+  if (found.length === 0) {
+    const remote = `refs/remotes/origin/${name}`;
+    if (listRefs(repoRoot, ref, [remote]).length > 0) {
+      throw refuse(ref, `no local branch has that name here. The remote branch is ${remote}: pass that.`);
+    }
+    return null;
+  }
   if (found.length > 1) {
     throw refuse(
       ref,
@@ -399,7 +418,8 @@ function resolveName(
         `was not fetched. ${notFetched}`,
     );
   }
-  const likeRemote = remotes.some(remote => name.startsWith(`${remote}/`));
+  // `origin` whether or not it is configured: a job can fetch by URL alone.
+  const likeRemote = ['origin', ...remotes].some(remote => name.startsWith(`${remote}/`));
   if (only.refName.startsWith('refs/heads/') && likeRemote) {
     throw refuse(
       ref,
@@ -492,7 +512,13 @@ export function resolveTrustBase(repoRoot: string, ref: string): ResolvedTrustBa
   // looked up again.
   const baseTree = resolve(repoRoot, base, 'tree');
   const headTree = resolve(repoRoot, head, 'tree');
-  if (baseTree !== null && headTree !== null && baseTree === headTree) {
+  if (baseTree === null || headTree === null) {
+    throw new TrustBaseError(
+      `vault-guard: cannot read control inputs from base ref "${ref}": git could not read the tree of ` +
+        `the base commit or of HEAD in ${repositoryLabel(repoRoot)}. Nothing was scanned.`,
+    );
+  }
+  if (baseTree === headTree) {
     throw new TrustBaseError(
       `vault-guard: refusing "${ref}" as the trust base: it is a different ` +
         `commit from HEAD but carries an identical tree (${headTree}), so every ` +
@@ -1061,7 +1087,7 @@ function changedPathsAgainstBase(
 ): Array<{ path: string; newMode: string; status: string }> {
   // The base by the commit id the run resolved, never by name a second time.
   const argv = [
-    '-c', 'core.quotePath=false',
+    ...FORCED_GIT_CONFIG,
     'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames',
     base.commit, 'HEAD', '--', ...basenames.map(name => `:(glob,icase)**/${name}`),
   ];

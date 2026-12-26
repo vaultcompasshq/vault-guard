@@ -1,6 +1,8 @@
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
+import * as path from 'path';
 
-import { commitAll, git, initRepo, runCli, tmpDir, write } from './git-fixture';
+import { commitAll, git, gitStub, initRepo, runCli, stubCalls, tmpDir, write } from './git-fixture';
 
 /**
  * The trust base is resolved once, to a commit id, and a name that could
@@ -297,5 +299,101 @@ describe('--trust-base resolves one ref, once', () => {
     const r = scan(dir, 'main:README.md');
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('a revision with a colon');
+  }, 120_000);
+
+  it('a branch written like a remote one is refused with no remote configured too', () => {
+    const { dir, side } = make();
+    git(dir, ['update-ref', 'refs/heads/origin/release', side]);
+    expectRefused(scan(dir, 'origin/release'), 'pass refs/heads/origin/release');
+  }, 120_000);
+
+  it('a full name that is only a prefix of other refs names nothing', () => {
+    const { dir, side } = make();
+    git(dir, ['update-ref', 'refs/heads/release/one', side]);
+    expectRefused(scan(dir, 'refs/heads/release'), 'does not resolve to a commit');
+    expectRefused(scan(dir, 'release'), 'does not resolve to a commit');
+  }, 120_000);
+
+  it('a branch that exists only on the remote: the message names the full ref', () => {
+    const { dir } = make();
+    git(dir, ['update-ref', '-d', 'refs/heads/main']);
+    expectRefused(scan(dir, 'main'), 'The remote branch is refs/remotes/origin/main');
+    expectRefused(scan(dir, '@'), 'Pass HEAD');
+  }, 120_000);
+
+  it('HEAD that spells its branch in another case works on a disk that ignores case', () => {
+    const { dir } = make();
+    if (!fs.existsSync(`${dir}/.git/refs/heads/FEATURE`)) return;
+    git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/FEATURE']);
+    expectBlocked(scan(dir, 'refs/remotes/origin/main'));
+  }, 120_000);
+
+  it('a graft cannot change what a parent step means', () => {
+    const { dir, side } = make();
+    const head = git(dir, ['rev-parse', 'HEAD']).trim();
+    fs.mkdirSync(`${dir}/.git/info`, { recursive: true });
+    fs.writeFileSync(`${dir}/.git/info/grafts`, `${head} ${side}\n`);
+    expectBlocked(scan(dir, 'HEAD~1'));
+  }, 120_000);
+
+  it('a replaced head file is judged by its committed content', () => {
+    const { dir } = make();
+    const blob = git(dir, ['rev-parse', 'HEAD:leak.txt']).trim();
+    const clean = git(dir, ['rev-parse', 'HEAD:README.md']).trim();
+    git(dir, ['config', 'core.useReplaceRefs', 'true']);
+    git(dir, ['replace', blob, clean]);
+    fs.writeFileSync(`${dir}/leak.txt`, 'fixture\n');
+    expectBlocked(scan(dir, 'refs/remotes/origin/main'));
+  }, 120_000);
+
+  const itPosix = process.platform === 'win32' ? it.skip : it;
+  const BASE = 'refs/remotes/origin/main';
+
+  /** A scan whose git runs `script` (sh, the call's arguments in $*) before the real one. */
+  const scanWithGit = (dir: string, script: string, base = BASE) => {
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf-8' }).trim();
+    const bin = tmpDir('vg-base-git-');
+    dirs.push(bin);
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nREAL='${real}'\n${script}\nexec "$REAL" "$@"\n`, { mode: 0o755 });
+    return runCli(['scan', '.', '--trust-base', base], dir, {
+      ...process.env,
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+    });
+  };
+
+  itPosix('the ref moving after it was resolved does not change the base', () => {
+    const { dir, side } = make();
+    const r = scanWithGit(dir, `case "$*" in *ls-tree*) "$REAL" update-ref ${BASE} ${side};; esac`);
+    expect(git(dir, ['rev-parse', BASE]).trim()).toBe(side);
+    expectBlocked(r);
+  }, 120_000);
+
+  itPosix('a git call that fails is a refusal that says so, never an absent ref, file or tree', () => {
+    const { dir } = make();
+    const fail = (pattern: string): string => `case "$*" in ${pattern}) exit 128;; esac`;
+    expectRefused(scanWithGit(dir, fail('*for-each-ref*')), 'git could not list the refs');
+    expectRefused(scanWithGit(dir, fail('*symbolic-ref*')), 'git could not read HEAD');
+    expectRefused(scanWithGit(dir, fail("*'^{tree}'*")), 'git could not read the tree');
+    expectRefused(scanWithGit(dir, fail('*ls-tree*.vault-guard.json*')), 'could not read .vault-guard.json');
+    expectRefused(scanWithGit(dir, fail('*" remote"'), 'main'), 'git could not list the remotes');
+  }, 240_000);
+
+  itPosix('every git call after the repository is found carries the pins', () => {
+    const { dir } = make();
+    const stub = tmpDir('vg-base-pins-');
+    dirs.push(stub);
+    const log = path.join(stub, 'git.log');
+    const bin = gitStub(stub, log);
+    expectBlocked(runCli(['scan', '.', '--trust-base', 'origin/main'], dir, {
+      ...process.env,
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+    }));
+    const calls = stubCalls(log);
+    expect(calls.length).toBeGreaterThan(10);
+    const unpinned = calls
+      .filter(c => !(c.args.includes('core.useReplaceRefs=false') && c.args.includes('core.commitGraph=false')))
+      .map(c => c.args.join(' '))
+      .filter(c => !c.includes('--show-toplevel') && !c.includes('--git-dir'));
+    expect(unpinned).toEqual([]);
   }, 120_000);
 });

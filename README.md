@@ -534,10 +534,10 @@ vault-guard scan . --trust-base refs/remotes/origin/main
 
 The base is resolved once, to a commit id, and every control input is read from
 that commit. Pass a full ref name or a full commit id. A short name such as
-`origin/main` works while it is one branch and no tag has the same name.
-Anything else stops the run with exit 2 and a message that says what to pass: a
-bare tag name (use `refs/tags/v1.2.0`), a shortened commit id, `FETCH_HEAD`, or
-`@{u}`. On a disk that ignores case, as macOS disks do by default, two branches
+`origin/main` works while it is one branch and no tag has the same name, and
+`HEAD~1` works for a local check. Anything else stops the run with exit 2 and a
+message that says what to pass: a bare tag name (use `refs/tags/v1.2.0`), a
+shortened commit id, `FETCH_HEAD`, or `@{u}`. On a disk that ignores case, as macOS disks do by default, two branches
 whose names differ only in case can be mixed up by git itself, so pass a full
 commit id there.
 

@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'child_process';
 
 import { GitError } from '../errors';
+import { GIT_PINS } from './git-env';
 
 /**
  * Reads git blobs by OBJECT ID ONLY, through at most two long-lived
@@ -23,7 +24,7 @@ export type BlobCheck =
   | { kind: 'missing' }
   | { kind: 'other'; type: string };
 
-const BATCH_ARGS = ['-c', 'core.quotePath=false', 'cat-file'];
+const BATCH_ARGS = [...GIT_PINS, '-c', 'core.quotePath=false', 'cat-file'];
 
 /** How long a scan waits for its git processes to exit after closing them. */
 export const CLOSE_WAIT_MS = 5000;

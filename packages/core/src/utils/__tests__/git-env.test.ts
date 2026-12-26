@@ -29,11 +29,13 @@ describe('cleanGitEnv', () => {
       for (const name of [...CLEAN_GIT_ENV_STRIPPED, ...KEPT]) process.env[name] = `set-${name}`;
       process.env.GIT_OPTIONAL_LOCKS = '1';
       const env = cleanGitEnv();
-      // Stripped, except GIT_NO_REPLACE_OBJECTS, which is then set to 1.
-      for (const name of CLEAN_GIT_ENV_STRIPPED.filter(n => n !== 'GIT_NO_REPLACE_OBJECTS')) {
+      // Stripped, except the two that are then set.
+      const setAfter = ['GIT_NO_REPLACE_OBJECTS', 'GIT_GRAFT_FILE'];
+      for (const name of CLEAN_GIT_ENV_STRIPPED.filter(n => !setAfter.includes(n))) {
         expect({ name, v: env[name] }).toEqual({ name, v: undefined });
       }
       expect(env.GIT_NO_REPLACE_OBJECTS).toBe('1');
+      expect(env.GIT_GRAFT_FILE).toBe('/dev/null/vault-guard-no-grafts');
       for (const name of KEPT) expect(env[name]).toBe(`set-${name}`);
       expect(env.GIT_OPTIONAL_LOCKS).toBe('0');
       // The search path survives in whatever case the platform spells it
@@ -62,12 +64,14 @@ describe('cleanGitEnv', () => {
       Git_Config_Parameters: "'safe.directory=*'",
       GIT_OPTIONAL_LOCKS: '0',
       GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_GRAFT_FILE: '/dev/null/vault-guard-no-grafts',
     });
     // POSIX names are case-sensitive: there a lowercase name is another variable.
     expect(cleanGitEnv({ git_dir: 'x', GIT_DIR: 'y' }, 'linux')).toEqual({
       git_dir: 'x',
       GIT_OPTIONAL_LOCKS: '0',
       GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_GRAFT_FILE: '/dev/null/vault-guard-no-grafts',
     });
   });
 });

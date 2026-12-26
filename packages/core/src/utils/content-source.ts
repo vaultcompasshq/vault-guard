@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { GitError } from '../errors';
+import { GIT_PINS } from './git-env';
 import type { IgnoreDirectiveHits, PlaceholderSkipHits, SecretScanner } from '../scanners/secret-scanner';
 import type { MatchSource, SecretMatch } from '../types';
 import { BlobBatchReader, batchCheckBlobs, type BlobCheck } from './blob-reader';
@@ -87,7 +88,7 @@ export function runContentGit(
   env: NodeJS.ProcessEnv,
   input?: string,
 ): string {
-  const argv = ['-c', 'core.quotePath=false', ...args];
+  const argv = [...GIT_PINS, '-c', 'core.quotePath=false', ...args];
   // Read as bytes: the output carries paths, and it is decoded only once it is
   // known to be valid UTF-8 (utils/git-paths.ts). A path that is not stops the
   // run here, before any parser below keys a map by a replaced character.

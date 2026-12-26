@@ -179,7 +179,7 @@ branch protection with required review on `.github/workflows/**`. See
 **On a pull-request run every control input comes from the base ref, and the
 head tree is what gets scanned.** `.vault-guard.json`,
 `.vault-guard.local.json` and `.vault-guard.baseline.json` are read from the
-base with `git show`; a version of them that the pull request changed is
+base commit with git; a version of them that the pull request changed is
 reported as a proposal and is not applied. Without this a pull request could
 turn the scanner off in the same commit that carried the secret.
 

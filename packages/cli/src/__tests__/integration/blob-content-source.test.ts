@@ -832,7 +832,7 @@ describe('tracked content comes from git blobs', () => {
     const isRootLookup = (c: { args: string[] }): boolean =>
       subcommand(c.args) === 'rev-parse' &&
       c.args.includes('--show-toplevel') &&
-      !(c.args.length === 4 && c.args[0] === '-c' && c.args[1] === 'core.quotePath=false');
+      !c.args.includes('core.commitGraph=false');
     const roots = calls.filter(isRootLookup);
     const fileSet = calls.filter(c => !isRootLookup(c));
     expect(roots.length).toBe(2);
