@@ -65,7 +65,7 @@ describe('data-file false positives: demotion and grouping', () => {
     const d = fresh();
     for (const [rel, data] of Object.entries(opts.base ?? {})) write(d, rel, data);
     commitAll(d, 'base');
-    git(d, ['tag', 'base']);
+    git(d, ['branch', 'base']);
     for (const [rel, data] of Object.entries(files)) write(d, rel, data);
     if (mode === 'staged') git(d, ['add', '-A', '-f']);
     else commitAll(d, 'head');
@@ -573,7 +573,7 @@ describe('data-file false positives: demotion and grouping', () => {
       const doc = parseBaselineText(fs.readFileSync(path.join(d, '.vault-guard.baseline.json'), 'utf-8'));
       expect(doc.entries).toHaveLength(20);
       commitAll(d, 'baseline');
-      git(d, ['tag', 'base']);
+      git(d, ['branch', 'base']);
       write(d, 'data/users.csv', rows(21));
       commitAll(d, 'one more row');
       return d;
