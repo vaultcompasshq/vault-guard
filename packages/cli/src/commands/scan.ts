@@ -16,6 +16,7 @@ import {
   loadBaseline,
   BaselineRefusedError,
   applyBaseline,
+  BASELINE_POSITIONAL_DETAIL,
   BASELINE_UNBOUND_DETAIL,
   BASELINE_OUTDATED_DETAIL,
   primeContentFingerprints,
@@ -750,6 +751,21 @@ export async function scanCommand(
         },
       });
     }
+    // A file with no entries list knows where a finding was and nothing about
+    // its value. It is still honoured, and the run says what that accepts.
+    const baselinePositional = (baselineLoad.entries ?? null) === null ? baselineSuppressed : 0;
+    if (baselinePositional > 0) {
+      diagnostics.push({
+        code: 'baseline.outdated',
+        severity: 'warning',
+        ctx: {
+          path: baselineDiagnosticPath,
+          legacy_format: 'positional',
+          matches: baselinePositional,
+          detail: BASELINE_POSITIONAL_DETAIL,
+        },
+      });
+    }
     // A finding that matched an entry without a line_digest and is not a
     // complete token on its line was not suppressed. It is reported like any
     // finding; this says why the baseline did not cover it and how to fix it.
@@ -1058,6 +1074,14 @@ export async function scanCommand(
         chalk.yellow(
           `Baseline outdated: ${baselineLegacySuppressed} of those matched an entry in the old ${oldFormat} format. ` +
             BASELINE_OUTDATED_DETAIL,
+        ),
+      );
+    }
+    if (baselinePositional > 0) {
+      console.log(
+        chalk.yellow(
+          `Baseline outdated: ${baselinePositional} of those matched a baseline file that has no entries list. ` +
+            BASELINE_POSITIONAL_DETAIL,
         ),
       );
     }

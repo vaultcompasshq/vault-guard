@@ -111,6 +111,50 @@ const track = (d: string): string => {
   return d;
 };
 
+// A provider rule matches the token alone, so the text before it is part of
+// what makes it a whole token. In the cases below the match starts at the
+// name the value is assigned to.
+it('an entry without a line_digest does not cover the same token with text put in front of it', () => {
+  const token = ['gh', 'p_', 'Kq7mZr2xVb9nTd4wHs6y', 'Lc3pJf8gRu5eNa1v'].join('');
+  const dir = track(tmpDir('vg-line-binding-'));
+  initRepo(dir);
+  write(dir, 'src/token.ts', `export const value = "${token}";\n`);
+  commitAll(dir, 'base');
+  expect(runCli(['baseline', '--write', '--include-critical'], dir).code).toBe(0);
+  stripLineDigests(dir);
+  commitAll(dir, 'baseline');
+  git(dir, ['checkout', '-q', '-b', 'feature']);
+  write(dir, 'NOTES.md', 'notes\n');
+  commitAll(dir, 'notes');
+  expect(runCli(['scan', '.', '--trust-base', 'refs/heads/main'], dir).code).toBe(0);
+
+  write(dir, 'src/token.ts', `export const value = "zz.${token}";\n`);
+  commitAll(dir, 'prefixed');
+  const r = runCli(['scan', '.', '--trust-base', 'refs/heads/main'], dir);
+  expect(r.stdout).toContain('github-token');
+  expect(r.stdout).toContain('Baseline entry not applied: 1 finding(s)');
+  expect(r.code).toBe(1);
+}, 180_000);
+
+it('a baseline file with no entries list still applies, and the run says it never looks at the value', () => {
+  const c = CASES[1];
+  const dir = track(baselined(c, c.whole));
+  fs.writeFileSync(path.join(dir, BASELINE), `${JSON.stringify({ version: 1, fingerprints: [] })}\n`);
+  const positional = parse(runCli(['scan', '.', '--format', 'json'], dir).stdout)
+    .results.flatMap(r => r.matches)
+    .map(m => m.fingerprint);
+  fs.writeFileSync(path.join(dir, BASELINE), `${JSON.stringify({ version: 1, fingerprints: positional })}\n`);
+
+  const text = runCli(['scan', '.'], dir);
+  expect(text.code).toBe(0);
+  expect(text.stdout).toContain('Baseline outdated: 1 of those matched a baseline file that has no entries list.');
+  expect(text.stdout).toContain('vault-guard baseline --write');
+  const notice = parse(runCli(['scan', '.', '--format', 'json'], dir).stdout).diagnostics?.find(
+    x => x.code === 'baseline.outdated',
+  );
+  expect(notice?.ctx).toMatchObject({ path: BASELINE, legacy_format: 'positional', matches: 1 });
+}, 180_000);
+
 describe.each(CASES)('baseline line binding: $rule', c => {
   it('the writer records a line_digest and never the line or the value', () => {
     const dir = track(baselined(c, c.first));
@@ -226,6 +270,15 @@ describe.each(CASES)('baseline line binding: $rule', c => {
     expect(grown.stdout).toContain('Suppressed: 0 by baseline');
     expect(grown.code).toBe(1);
   }, 180_000);
+
+  it('an entry without a line_digest does not cover a value that is whole in the index and longer on disk', () => {
+    const dir = track(baselined(c, c.whole, { oldFormat: true }));
+    write(dir, c.file, `${c.whole.replace('";', '.more";')}\n`);
+    const plain = runCli(['scan', '.'], dir);
+    expect(plain.stdout).toContain(c.rule);
+    expect(plain.stdout).toContain('Suppressed: 0 by baseline');
+    expect(plain.code).toBe(1);
+  }, 120_000);
 
   it('rewriting an old baseline with this version adds the line_digest and the scan passes again', () => {
     const dir = track(baselined(c, c.first, { oldFormat: true }));

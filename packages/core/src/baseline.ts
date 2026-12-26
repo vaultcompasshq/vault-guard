@@ -130,6 +130,16 @@ export const BASELINE_UNBOUND_DETAIL =
   'is a complete token on its line. These findings are reported. Regenerate the file with ' +
   '"vault-guard baseline --write" from the repository root and commit it through review.';
 
+/**
+ * What a run says when a baseline file with no `entries` list (written before
+ * 1.10) suppressed a finding. Shared by the text line and the
+ * `baseline.outdated` diagnostic, whose `legacy_format` is then `positional`.
+ */
+export const BASELINE_POSITIONAL_DETAIL =
+  'It matches by file, rule, line, position and length, and never by the value, so another value of the same ' +
+  'length in the same place is accepted too. Review those findings, regenerate the file with ' +
+  '"vault-guard baseline --write" from the repository root and commit it through review.';
+
 /** The parsed form of one baseline document. */
 export interface ParsedBaseline {
   fingerprints: Set<string>;
