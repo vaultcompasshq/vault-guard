@@ -87,6 +87,19 @@ describe('the directory of a pull-request run', () => {
     expect(runFrom(root, root, ['scan', '.', '--trust-base', base]).code).toBe(1);
   }, 120_000);
 
+  it('may not name a directory that became a link to a file, or a dead link', () => {
+    for (const to of ['lenient/a.txt', 'nowhere']) {
+      const { root, base } = repo();
+      git(root, ['mv', 'app', 'app2']);
+      fs.symlinkSync(to, path.join(root, 'app'));
+      write(root, 'app2/leak.txt', `token = "${TOKEN}"\n`);
+      commitAll(root, 'move');
+      const r = runFrom(root, root, ['scan', 'app', '--trust-base', base]);
+      expect(r.out).toContain('goes through "app", a symlink in the checkout');
+      expect(r.code).toBe(2);
+    }
+  }, 120_000);
+
   it('may be a clone inside another checkout', () => {
     const { work, root, base } = repo();
     write(root, 'app/leak.txt', `token = "${TOKEN}"\n`);

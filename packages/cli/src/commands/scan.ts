@@ -306,9 +306,10 @@ export async function scanCommand(
       const link = ((): string | null => {
         try {
           const above = linkInWorkingTree(dirname(given), controls.repoRoot);
-          if (above !== null || namedFileLink || !fs.lstatSync(given).isSymbolicLink()) return above;
-          // A link to a directory is reported and not followed. That is not
-          // enough when the name was a directory before the change.
+          if (above !== null || !fs.lstatSync(given).isSymbolicLink()) return above;
+          // Whatever the link leads to now, a file or nothing included: when
+          // the name was a directory before the change, its files are gone
+          // from what the caller named.
           const named = relative(controls.repoRoot, pathJoin(canonicalPath(dirname(given)), basename(given)));
           return !climbsOut(named) && !isAbsolute(named) && isDirectoryAtBase(controls, named) ? named : null;
         } catch {
