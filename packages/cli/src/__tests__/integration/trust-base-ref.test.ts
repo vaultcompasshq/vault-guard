@@ -141,6 +141,67 @@ describe('--trust-base resolves one ref, once', () => {
     expectAmbiguous(scan(dir, 'main~0'), ['refs/heads/main', 'refs/tags/main']);
   }, 120_000);
 
+  it('a shortened commit id works, and is refused once a ref carries it as its name', () => {
+    const { dir, main, side } = make();
+    const short = main.slice(0, 7);
+    expectBlocked(scan(dir, short));
+    git(dir, ['tag', short, side]);
+    expectAmbiguous(scan(dir, short), [`refs/tags/${short}`, 'a shortened commit id']);
+    expectAmbiguous(scan(dir, `${short}~0`), [`refs/tags/${short}`]);
+    expectBlocked(scan(dir, main));
+  }, 120_000);
+
+  it('a remote-tracking ref named like a shortened commit id is refused the same way', () => {
+    const { dir, main, side } = make();
+    const short = main.slice(0, 7);
+    git(dir, ['update-ref', `refs/remotes/${short}`, side]);
+    expectAmbiguous(scan(dir, short), [`refs/remotes/${short}`]);
+  }, 120_000);
+
+  it('a git describe name works, and is refused once a tag carries it', () => {
+    const { dir, main, side } = make();
+    const described = `v1.0-3-g${main.slice(0, 7)}`;
+    const loose = `release-g${main.slice(0, 7)}`;
+    expectBlocked(scan(dir, described));
+    git(dir, ['tag', described, side]);
+    git(dir, ['tag', loose, side]);
+    expectAmbiguous(scan(dir, described), [`refs/tags/${described}`]);
+    expectAmbiguous(scan(dir, loose), [`refs/tags/${loose}`]);
+  }, 120_000);
+
+  it('a branch whose name only ends like one still works', () => {
+    const { dir, main } = make();
+    git(dir, ['update-ref', 'refs/remotes/origin/fix-gfacade0', main]);
+    expectBlocked(scan(dir, 'origin/fix-gfacade0'));
+  }, 120_000);
+
+  it('a tag standing in for a remote branch that was not fetched is refused; its full name works', () => {
+    const { dir, side } = make();
+    git(dir, ['remote', 'add', 'origin', dir]);
+    git(dir, ['tag', 'origin/release', side]);
+    const r = scan(dir, 'origin/release');
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('the only match is the tag refs/tags/origin/release');
+    expect(scan(dir, 'refs/tags/origin/release').code).toBe(0);
+  }, 120_000);
+
+  it('a symbolic ref and the ref it points at are one match, not two', () => {
+    const { dir, side } = make();
+    git(dir, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
+    expectBlocked(scan(dir, 'origin'));
+    expectBlocked(scan(dir, 'origin/HEAD'));
+    git(dir, ['tag', 'origin', side]);
+    expectAmbiguous(scan(dir, 'origin'), ['refs/tags/origin', 'refs/remotes/origin/HEAD']);
+  }, 120_000);
+
+  it('a ref directly under the git directory counts as a match', () => {
+    const { dir, main, side } = make();
+    git(dir, ['update-ref', 'ORIG_HEAD', main]);
+    expectBlocked(scan(dir, 'ORIG_HEAD'));
+    git(dir, ['tag', 'ORIG_HEAD', side]);
+    expectAmbiguous(scan(dir, 'ORIG_HEAD'), ['ORIG_HEAD in the git directory', 'refs/tags/ORIG_HEAD']);
+  }, 120_000);
+
   it('a revision with a colon is refused', () => {
     const { dir } = make();
     const r = scan(dir, 'main:README.md');

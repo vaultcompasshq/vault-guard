@@ -285,6 +285,27 @@ function matchingRefs(repoRoot: string, name: string): Array<{ refName: string; 
 }
 
 /**
+ * Whether git could also read the name as a commit id cut short: 4 or more
+ * hex digits, or what `git describe` prints (`v1.0-3-g1a2b3c4`), whose digits
+ * after `-g` git looks up whatever stands before them. Judged by shape, so
+ * the answer is the same when the commit was never fetched. A name that only
+ * happens to end like `-gadded` is one of these when such an object exists.
+ */
+function readsAsCommitId(repoRoot: string, name: string): boolean {
+  if (/^[0-9a-f]{4,}$/i.test(name) || /-[0-9]+-g[0-9a-f]{4,}$/i.test(name)) return true;
+  const digits = /-g([0-9a-f]{4,64})$/i.exec(name);
+  if (digits === null) return false;
+  const objects = runGit(repoRoot, ['rev-parse', `--disambiguate=${digits[1].toLowerCase()}`]);
+  return objects === null || objects.trim().length > 0;
+}
+
+/** Whether the name starts with a configured remote and a slash, as `origin/main` does. */
+function startsWithRemote(repoRoot: string, name: string): boolean {
+  const remotes = runGit(repoRoot, ['remote']);
+  return (remotes ?? '').split('\n').some(remote => remote.length > 0 && name.startsWith(`${remote}/`));
+}
+
+/**
  * Resolve the trust base ONCE, to a commit id, and refuse a name that could
  * mean more than one ref.
  *
@@ -351,13 +372,31 @@ export function resolveTrustBase(repoRoot: string, ref: string): ResolvedTrustBa
       );
     }
     const candidates = found.map(f => f.refName);
-    // What git itself takes the bare name for. When that is none of the
-    // namespaced refs it is a ref directly under the git directory (HEAD,
-    // FETCH_HEAD and the like), which is one more thing the name can mean.
-    const own = runGit(repoRoot, ['rev-parse', '--verify', '--quiet', '--symbolic-full-name', namePart]);
-    const ownName = own === null ? '' : own.trim();
-    const direct = ownName.length > 0 && !candidates.includes(ownName);
-    if (direct) candidates.unshift(ownName);
+    // What git itself takes the bare name for. When that is another object
+    // than the one namespaced ref names, there is a ref directly under the git
+    // directory too (HEAD, FETCH_HEAD, ORIG_HEAD), which is one more thing the
+    // name can mean. Compared by object id: --symbolic-full-name prints nothing
+    // for a name with two readings, which is the case that matters here.
+    const own = runGit(repoRoot, ['rev-parse', '--verify', '--quiet', namePart]);
+    if (found.length === 1 && own !== null && own.trim() !== found[0].oid) {
+      candidates.unshift(`${namePart} in the git directory`);
+    }
+    if (candidates.length > 0 && readsAsCommitId(repoRoot, namePart)) {
+      throw new TrustBaseError(
+        `vault-guard: refusing "${ref}" as the trust base: the name is ambiguous in ` +
+          `${repositoryLabel(repoRoot)}. It reads as a shortened commit id and is also the name of ` +
+          `${candidates.join(', ')}, and git takes the ref. Pass the full commit id or the full ref ` +
+          'name (for example refs/remotes/origin/main). Nothing was scanned.',
+      );
+    }
+    if (candidates.length === 1 && candidates[0] === `refs/tags/${namePart}` && startsWithRemote(repoRoot, namePart)) {
+      throw new TrustBaseError(
+        `vault-guard: refusing "${ref}" as the trust base: it is written like a remote branch, no such ` +
+          `branch is in ${repositoryLabel(repoRoot)}, and the only match is the tag ${candidates[0]}. ` +
+          'In CI, fetch the base branch (actions/checkout with fetch-depth: 0). If the tag is meant, ' +
+          'pass its full ref name. Nothing was scanned.',
+      );
+    }
     if (candidates.length > 1) {
       throw new TrustBaseError(
         `vault-guard: refusing "${ref}" as the trust base: the name is ambiguous in ` +
@@ -367,7 +406,7 @@ export function resolveTrustBase(repoRoot: string, ref: string): ResolvedTrustBa
           'the base commit id. Nothing was scanned.',
       );
     }
-    if (found.length === 1 && !direct) {
+    if (found.length === 1) {
       base = resolve(repoRoot, `${found[0].oid}${suffix}`, 'commit');
       if (base !== null) refName = found[0].refName;
     } else {

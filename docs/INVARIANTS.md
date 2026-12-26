@@ -2403,6 +2403,12 @@ read, and the config, the baseline and every comparison with the base use that
 id. A full ref name must exist exactly as written, and a full commit id is
 taken as it is. Any other name is checked against every namespace git tries;
 more than one match is exit 2 with the refs named, whichever git would pick.
+A match also counts as ambiguous when the name reads as a shortened commit id
+(4 or more hex digits, or a `git describe` name), and when git takes the bare
+name for another object, which is a ref directly under the git directory
+(`FETCH_HEAD`). A name that starts with a remote and a slash is refused when a
+tag is its only match. `refs/remotes/origin/HEAD` and the ref it points at are
+one match.
 An operator (`main~1`) is judged on the name before it, and a revision with a
 colon is refused. The Action passes `refs/remotes/origin/<base>`.
 
