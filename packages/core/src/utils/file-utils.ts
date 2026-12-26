@@ -8,6 +8,7 @@ import { GitError } from '../errors';
 import { inspectWorktree, wantsWorktreeCopy, type TrackedEntry } from './content-source';
 import { fileSetGitEnv } from './git-env';
 import { climbsOut } from './dot-dot';
+import { PathListingError, decodeDirEntryName, decodeListing, escapePathText } from './git-paths';
 
 /**
  * Build a filter from `config.ignore.paths` / `config.ignore.patterns` entries.
@@ -301,7 +302,11 @@ export async function getAllFilesAsync(
     }
     visited.add(realPath);
 
-    const items = await fsPromises.readdir(dirPath);
+    // Names as bytes: a name that is not valid UTF-8 stops the walk
+    // (utils/git-paths.ts) instead of being decoded into a different name.
+    const items = (await fsPromises.readdir(dirPath, { encoding: 'buffer' })).map(name =>
+      decodeDirEntryName(name, dirPath),
+    );
 
     for (const item of items) {
       try {
@@ -323,6 +328,7 @@ export async function getAllFilesAsync(
           }
         }
       } catch (error) {
+        if (error instanceof PathListingError) throw error;
         if (bus) {
           bus.add({
             code: 'fs.permission_denied',
@@ -334,6 +340,8 @@ export async function getAllFilesAsync(
       }
     }
   } catch (error) {
+    // A name the walk cannot use is could-not-run, never a warning.
+    if (error instanceof PathListingError) throw error;
     if (bus) {
       bus.add({
         code: 'fs.permission_denied',
@@ -384,7 +392,9 @@ export function getAllFiles(
     }
     visited.add(realPath);
 
-    const items = fs.readdirSync(dirPath);
+    const items = fs
+      .readdirSync(dirPath, { encoding: 'buffer' })
+      .map(name => decodeDirEntryName(name, dirPath));
 
     for (const item of items) {
       try {
@@ -401,6 +411,7 @@ export function getAllFiles(
           files.push(fullPath);
         }
       } catch (error) {
+        if (error instanceof PathListingError) throw error;
         if (bus) {
           bus.add({
             code: 'fs.permission_denied',
@@ -414,6 +425,7 @@ export function getAllFiles(
       }
     }
   } catch (error) {
+    if (error instanceof PathListingError) throw error;
     if (bus) {
       bus.add({
         code: 'fs.permission_denied',
@@ -777,14 +789,16 @@ function canonicalPath(p: string): string {
  */
 function runFileSetGit(cwd: string, args: string[], bus?: DiagnosticBus): string {
   const argv = ['-c', 'core.quotePath=false', ...args];
+  // Read as bytes and decoded only once known to be valid UTF-8
+  // (utils/git-paths.ts): these listings are the file set, and a path that
+  // decodes with a replaced character could not be told from another.
   const r = spawnSync('git', argv, {
     cwd,
     env: fileSetGitEnv(),
-    encoding: 'utf-8',
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 512 * 1024 * 1024,
   });
-  const stderr = typeof r.stderr === 'string' ? r.stderr.trim() : '';
+  const stderr = Buffer.isBuffer(r.stderr) ? r.stderr.toString('utf-8').trim() : '';
   if (r.error === undefined && r.status === 0) {
     // git exits 0 over an untracked directory it could not open and says so
     // on stderr only. The walk reported that as a warning; so does this.
@@ -795,7 +809,9 @@ function runFileSetGit(cwd: string, args: string[], bus?: DiagnosticBus): string
         ctx: { dir: cwd, detail: line },
       });
     }
-    return r.stdout;
+    let i = 0;
+    while (args[i] === '-c') i += 2;
+    return decodeListing(r.stdout, `the output of git ${args[i] ?? ''}`);
   }
   {
     const err = r.error ?? new Error(`git exited with status ${String(r.status)}`);
@@ -884,11 +900,19 @@ function collectGitPaths(
   // per stage (1 to 3, no stage 0): de-duplicated here, stages 2 and 3 kept.
   const repoRel: string[] = [];
   const tags = new Map<string, string>();
+  const listed = new Set<string>();
   for (const record of splitZ(git(top, ['ls-files', '-z', '-s', '-v', '--cached', '--', spec]))) {
     const tab = record.indexOf('\t');
-    if (tab === -1) continue;
-    const [tag, mode, oid, stage] = record.slice(0, tab).split(' ');
+    const meta = tab === -1 ? [] : record.slice(0, tab).split(' ');
+    // Every record is accounted for: one not in the format above is
+    // could-not-run, never skipped.
+    if (meta.length !== 4) throw new PathListingError('malformed', escapePathText(record), 'the index');
+    const [tag, mode, oid, stage] = meta;
     const rel = record.slice(tab + 1);
+    // One path and stage, one entry. A second would replace the first's blob
+    // under the same key, and the first would never be read.
+    if (listed.has(`${stage}\0${rel}`)) throw new PathListingError('duplicate', escapePathText(rel), 'the index');
+    listed.add(`${stage}\0${rel}`);
     const file = abs(rel);
     if (mode === '160000') {
       // A submodule. The walk used to descend into a checked-out one, so the

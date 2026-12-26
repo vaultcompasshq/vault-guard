@@ -1,4 +1,4 @@
-import type { MATCH_VALUE, MatchValue } from './value-digest';
+import type { MATCH_LINE, MATCH_VALUE, MatchLine, MatchValue } from './value-digest';
 
 export interface SecretMatch {
   /** Pattern id (e.g. "anthropic", "aws-access"). */
@@ -31,6 +31,15 @@ export interface SecretMatch {
    * with the match through object spreads.
    */
   [MATCH_VALUE]?: MatchValue;
+  /**
+   * What a value-bearing match knows about the line (or lines) it sits on: a
+   * digest of the whole line, which a baseline entry is bound to because a
+   * rule's match can end before the value does, and whether the match is a
+   * complete token there. Symbol-keyed and wrapped like the value; set by the
+   * scanner, and absent on a match built any other way, which no line-bound
+   * baseline entry can then suppress.
+   */
+  [MATCH_LINE]?: MatchLine;
   /**
    * Which copy of the file the match came from: `index` (the staged blob),
    * `head` (the HEAD tree blob, pull-request mode), `worktree` (the copy on

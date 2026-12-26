@@ -91,6 +91,111 @@ export class MatchValue {
   }
 }
 
+/**
+ * Tag of the line digest a baseline entry of a value-bearing rule carries
+ * (`line_digest`), see {@link lineDigestV1}.
+ */
+export const LINE_DIGEST_TAG = 'vg-ld-v1';
+
+/** Under the symbol, what a value-bearing match knows about the line it sits on. */
+export const MATCH_LINE: unique symbol = Symbol('vault-guard.match-line');
+
+/**
+ * The source line (or lines) a value-bearing match touches, as the baseline
+ * needs it.
+ *
+ * A rule's match is not always the whole value: a pattern ends where its
+ * character class ends, and the value can go on. The matched text alone
+ * therefore cannot say that the value is unchanged, so a baseline entry is
+ * bound to the whole line as well.
+ *
+ * Holds a SHA-256 of the line text, never the text, in a private field: it is
+ * absent from `JSON.stringify`, `util.inspect` and spreads of the holder, the
+ * same as {@link MatchValue}. That hash is an input to the slow published
+ * digest and is never written out itself.
+ */
+export class MatchLine {
+  readonly #sha: string;
+  readonly #whole: boolean;
+  readonly #copiesDiffer: boolean;
+  #key: string | undefined;
+
+  /**
+   * @param lineSha SHA-256 hex of {@link boundLineText} for the match.
+   * @param wholeToken True when the match is a complete token on its line:
+   *   nothing that could belong to a value sits directly before it or after
+   *   it. Only then does the matched text identify the value by itself.
+   */
+  constructor(lineSha: string, wholeToken: boolean, copiesDiffer = false) {
+    this.#sha = lineSha;
+    this.#whole = wholeToken;
+    this.#copiesDiffer = copiesDiffer;
+  }
+
+  /**
+   * True when the finding stands for two copies of the file (blob and disk, or
+   * two conflict stages) whose matched text is equal and whose lines are not,
+   * with a match that is not a complete token in both. The value may differ
+   * between the copies, so no baseline entry may suppress the one finding.
+   */
+  get copiesDiffer(): boolean {
+    return this.#copiesDiffer;
+  }
+
+  /** The same line, marked {@link copiesDiffer}. */
+  asCopiesDiffer(): MatchLine {
+    return new MatchLine(this.#sha, this.#whole, true);
+  }
+
+  /** The SHA-256 of the bound line text. For key derivation inside this package only. */
+  reveal(): string {
+    return this.#sha;
+  }
+
+  /** See the constructor. */
+  get wholeToken(): boolean {
+    return this.#whole;
+  }
+
+  /** An in-process key for comparing two matches' lines; never written out. */
+  key(): string {
+    return (this.#key ??= processValueDigest(this.#sha));
+  }
+
+  toJSON(): string {
+    return '[redacted]';
+  }
+
+  [inspect.custom](): string {
+    return 'MatchLine [redacted]';
+  }
+}
+
+/** Strip space, tab and carriage return at both ends: re-indenting and LF versus CRLF change nothing. */
+function trimLine(line: string): string {
+  let start = 0;
+  let end = line.length;
+  const blank = (c: number): boolean => c === 0x20 || c === 0x09 || c === 0x0d;
+  while (start < end && blank(line.charCodeAt(start))) start++;
+  while (end > start && blank(line.charCodeAt(end - 1))) end--;
+  return line.slice(start, end);
+}
+
+/**
+ * The text a line digest is taken over: every line from the one the match
+ * starts on to the one it ends on (lines are split on LF only, as the scanner
+ * does), each trimmed of space, tab and carriage return at both ends, joined
+ * with LF. A line holds no LF, so the join is unambiguous.
+ */
+export function boundLineText(lines: readonly string[]): string {
+  return lines.map(trimLine).join('\n');
+}
+
+/** SHA-256 hex of {@link boundLineText}: what {@link MatchLine} holds. */
+export function boundLineSha(lines: readonly string[]): string {
+  return createHash('sha256').update(boundLineText(lines), 'utf8').digest('hex');
+}
+
 let processKey: Buffer | undefined;
 
 /**
@@ -118,6 +223,11 @@ function processBytesDigest(bytes: Buffer): string {
  */
 export function valueFields(raw: string): { valueDigest: string; [MATCH_VALUE]: MatchValue } {
   return { valueDigest: processValueDigest(raw), [MATCH_VALUE]: new MatchValue(raw) };
+}
+
+/** The field a value-bearing match carries for the line it sits on. See {@link MatchLine}. */
+export function lineFields(lineSha: string, wholeToken: boolean): { [MATCH_LINE]: MatchLine } {
+  return { [MATCH_LINE]: new MatchLine(lineSha, wholeToken) };
 }
 
 /**
@@ -164,6 +274,29 @@ function deriveAsync(relPath: string, rule: string, raw: string): Promise<string
       err ? reject(err) : resolve(key.toString('hex')),
     ),
   );
+}
+
+const lineSaltFor = (relPath: string, rule: string): string => `${LINE_DIGEST_TAG}\0${relPath}\0${rule}`;
+
+/**
+ * The published line digest (`vg-ld-v1`):
+ * `scrypt(sha256hex(bound line text), salt = "vg-ld-v1" NUL relpath NUL rule)`,
+ * 32 bytes, hex, with the cost of {@link CONTENT_FINGERPRINT_SCRYPT}. It is
+ * what a value-bearing baseline entry's `line_digest` holds: the entry
+ * matches only while the line (or lines) the finding sits on is unchanged,
+ * not only the part of it the rule matched.
+ *
+ * Slow for the same reason the content fingerprint is: the line holds the
+ * value, the salt is fixed and public, and a plain hash of a short line would
+ * let its value be guessed at hash speed. The line is hashed with SHA-256
+ * first so that one long line is read once however many findings sit on it;
+ * that inner hash never leaves the process, and a guess still costs one
+ * scrypt derivation. One derivation per call, no memo and no cap; a scan and
+ * the baseline writer use {@link ContentKeyRun.lineDigest}.
+ */
+export function lineDigestV1(relPath: string, rule: string, lineSha: string): string {
+  const { N, r, p, keyLength } = CONTENT_FINGERPRINT_SCRYPT;
+  return scryptSync(lineSha, lineSaltFor(relPath, rule), keyLength, { N, r, p, maxmem: MAXMEM }).toString('hex');
 }
 
 const fileSaltFor = (relPath: string): string => `${FILE_DIGEST_TAG}\0${relPath}`;
@@ -330,6 +463,26 @@ export class ContentKeyRun {
     this.derived++;
     this.reservedFiles.add(k);
     return true;
+  }
+
+  /**
+   * The line digest ({@link lineDigestV1}) of one finding's line, derived on
+   * demand within the same cap as the content keys; undefined past it, and
+   * the entry that needed it then cannot match in this run.
+   *
+   * What bounds it: the baseline reader asks only for a finding whose content
+   * key already matched an entry that carries a `line_digest` (under
+   * `--trust-base` the baseline is the base ref's, so a head cannot add to
+   * that list), and the writer asks once per accepted finding.
+   */
+  lineDigest(relPath: string, rule: string, lineSha: string): string | undefined {
+    const k = `line\0${relPath}\0${rule}\0${processValueDigest(lineSha)}`;
+    const hit = this.memo.get(k);
+    if (hit !== undefined) return hit;
+    if (!this.claim(k)) return undefined;
+    const out = lineDigestV1(relPath, rule, lineSha);
+    this.memo.set(k, out);
+    return out;
   }
 
   /** The key, derived on demand within the cap; undefined past it. */

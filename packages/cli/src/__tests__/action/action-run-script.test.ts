@@ -579,13 +579,16 @@ describe('action.yml runs the installed scanner and nothing else', () => {
 
   it('passes --trust-base on a pull_request event and nowhere else', () => {
     // GITHUB_BASE_REF is set by GitHub on, and only on, a pull_request event, so
-    // it is what decides the default. The origin/ prefix is part of what this
-    // asserts: a bare "main" would not resolve after a detached-HEAD checkout.
+    // it is what decides the default. The full ref name is part of what this
+    // asserts: a bare "main" would not resolve after a detached-HEAD checkout,
+    // and a short "origin/main" is a name git looks up in several namespaces,
+    // where the base has to be the remote-tracking branch and nothing else.
     const invoke = (env: Record<string, string>, inputs: Record<string, string> = {}) =>
       argvFor({ 'sarif-output': 'args.txt', ...inputs }, env);
 
     expect(invoke({})).not.toContain('--trust-base');
-    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--trust-base origin/main');
+    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--trust-base refs/remotes/origin/main');
+    expect(invoke({ GITHUB_BASE_REF: 'main' })).not.toContain('--trust-base origin/');
     expect(invoke({ GITHUB_BASE_REF: 'main' }, { 'trust-base': 'origin/release' })).toContain(
       '--trust-base origin/release',
     );

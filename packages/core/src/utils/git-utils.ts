@@ -4,6 +4,7 @@ import path from 'path';
 import { GitError } from '../errors';
 import { decodeTextBuffer } from './text-decode';
 import { FileTooLargeError, MAX_SCAN_FILE_BYTES } from './scan-file';
+import { PathListingError, decodeListing, escapePathText } from './git-paths';
 
 /**
  * Repository config that must never be allowed to decide what vault-guard
@@ -154,23 +155,31 @@ export interface StagedEntry {
  */
 export function parseStagedRaw(out: string, root: string): StagedEntry[] {
   const parts = out.split('\0');
+  // Every record ends with a NUL, so what follows the last one is empty.
+  if (parts.pop() !== '') throw new PathListingError('malformed', escapePathText(out.slice(-80)), STAGED_LISTING);
   const entries: StagedEntry[] = [];
+  const seen = new Set<string>();
   for (let i = 0; i < parts.length; ) {
     const meta = parts[i];
-    if (!meta || !meta.startsWith(':')) {
-      i++;
-      continue;
-    }
-    const fields = meta.slice(1).split(' ');
-    const status = fields[4] ?? '';
+    // Every record is accounted for. One that is not a raw-diff header is
+    // could-not-run: skipping it would leave a staged file out of the list
+    // with nothing to say so.
+    const fields = meta.startsWith(':') ? meta.slice(1).split(' ') : [];
+    if (fields.length !== 5) throw new PathListingError('malformed', escapePathText(meta), STAGED_LISTING);
+    const status = fields[4];
     const twoPaths = status.startsWith('R') || status.startsWith('C');
     const rel = twoPaths ? parts[i + 2] : parts[i + 1];
     i += twoPaths ? 3 : 2;
-    if (rel === undefined || rel.length === 0) continue;
-    entries.push({ path: path.resolve(root, rel), mode: fields[1], oid: fields[3] });
+    if (rel === undefined || rel.length === 0) throw new PathListingError('malformed', escapePathText(meta), STAGED_LISTING);
+    const abs = path.resolve(root, rel);
+    if (seen.has(abs)) throw new PathListingError('duplicate', escapePathText(rel), STAGED_LISTING);
+    seen.add(abs);
+    entries.push({ path: abs, mode: fields[1], oid: fields[3] });
   }
   return entries;
 }
+
+const STAGED_LISTING = 'the staged files';
 
 /**
  * Return absolute paths of files staged for commit (cached index vs HEAD).
@@ -205,11 +214,11 @@ export function getGitStagedFilePaths(cwd: string = process.cwd()): string[] {
 export function getGitStagedEntries(cwd: string = process.cwd()): StagedEntry[] {
   const root = getGitWorkTreeRoot(cwd);
   const args = [...STAGED_DIFF_ARGV];
-  let out: string;
+  let out: Buffer;
   try {
+    // Bytes, decoded below only once known to be valid UTF-8.
     out = execFileSync('git', args, {
       cwd: root,
-      encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 512 * 1024 * 1024,
     });
@@ -224,8 +233,9 @@ export function getGitStagedEntries(cwd: string = process.cwd()): StagedEntry[] 
   // `-z` gives NUL-separated, unquoted, verbatim paths, so entries are used
   // exactly as git produced them. Trimming here would corrupt the legal (if
   // unusual) filename with leading or trailing whitespace into a path that
-  // does not exist.
-  return parseStagedRaw(out, root);
+  // does not exist. A path that is not valid UTF-8 stops the run here
+  // (utils/git-paths.ts): decoded, it could be another staged file's name.
+  return parseStagedRaw(decodeListing(out, STAGED_LISTING), root);
 }
 
 /**

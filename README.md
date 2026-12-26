@@ -175,8 +175,8 @@ vault-guard check src/api.ts       # single file
 
 # Pull-request mode: config and baseline come from the base ref, the head tree
 # is what gets scanned. See "Pull requests" under CI below. Never in a hook.
-vault-guard scan . --trust-base origin/main
-vault-guard check --trust-base origin/main
+vault-guard scan . --trust-base refs/remotes/origin/main
+vault-guard check --trust-base refs/remotes/origin/main
 
 # Accept the findings already on your default branch (see "Baseline" below).
 vault-guard baseline                 # dry run: print what would be accepted
@@ -523,13 +523,20 @@ a directory, so a `.vault-guard.local.json` added beside an existing
 `.vault-guard.json` never wins; deleting the committed file in the same commit
 is what hands the run to the added one.
 
-The Action passes `--trust-base origin/$GITHUB_BASE_REF` on pull-request events
-by default, through the step's `env` block rather than by substituting an
-expression into a shell script. You can run the same judgment locally:
+The Action passes `--trust-base refs/remotes/origin/$GITHUB_BASE_REF` on
+pull-request events by default, through the step's `env` block rather than by
+substituting an expression into a shell script. You can run the same judgment
+locally:
 
 ```bash
-vault-guard scan . --trust-base origin/main
+vault-guard scan . --trust-base refs/remotes/origin/main
 ```
+
+The base is resolved once, to a commit id, and every control input is read from
+that commit. A full ref name or a full commit id is taken as written. A short
+name such as `origin/main` works while it names one ref only; when it matches
+more than one (a tag and a branch of the same name, say) the run stops with
+exit 2 and lists them.
 
 What changes in that mode:
 
@@ -742,10 +749,12 @@ The file keeps two lists:
   "comment": "Written by vault-guard baseline --write; ...",
   "content_fingerprint_format": "vg-fp-v3",
   "file_digest_format": "vg-fd-v2",
+  "line_digest_format": "vg-ld-v1",
   "fingerprints": ["<positional sha256>"],
   "entries": [
     { "fingerprint": "<content key, vg-fp-v3>", "rule": "jwt-token",
-      "file": "data/rows.csv", "line": 7187, "severity": "high", "count": 1 },
+      "file": "data/rows.csv", "line": 7187, "severity": "high", "count": 1,
+      "line_digest": "<line digest, vg-ld-v1>" },
     { "fingerprint": "<positional sha256>", "rule": "ssh-private-key",
       "file": "keys/id.pem", "line": 1, "severity": "critical", "count": 1,
       "file_digest": "<file digest, vg-fd-v2>" }
@@ -755,9 +764,14 @@ The file keeps two lists:
 
 - **`entries`** is what 1.10.0 and later match on, and only that list when it is
   present. An entry's key is the file's path from the repository root, the rule
-  and a digest of the matched text, not the line, so moving a finding keeps it
-  accepted while a different value, a rename or a copy into another file is a new
-  finding. An entry suppresses at most `count` matches, so a pasted second copy
+  and a digest of the matched text, not the line number, so moving a finding keeps
+  it accepted while a different value, a rename or a copy into another file is a new
+  finding. Its `line_digest` (a slow digest of the whole source line, without
+  leading and trailing blanks) also has to be unchanged, so any other edit to that
+  line reports the finding again. An entry from a release that wrote no
+  `line_digest` applies only where the matched text is a complete token on its
+  line; when one is not applied the run says so (`baseline.entry_not_applied` in
+  JSON): review the finding and regenerate the file. An entry suppresses at most `count` matches, so a pasted second copy
   surfaces, and only while the finding's severity is no higher than the recorded
   one, so a rule raised later surfaces again. For rules that match only a fixed
   marker (`ssh-private-key`, `gcp-service-account`, and every rule you add with

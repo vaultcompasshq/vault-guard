@@ -27,6 +27,8 @@ import {
   MatchValue,
   legacyContentFingerprintV2,
   processValueDigest,
+  boundLineSha,
+  lineFields,
   valueFields,
 } from '../value-digest';
 
@@ -136,6 +138,8 @@ describe('a v2 baseline entry still matches, throughout 1.15.x', () => {
     matchLength: LOW_ENTROPY_VALUE.length,
     severity: 'high',
     ...valueFields(LOW_ENTROPY_VALUE),
+    // As the scanner sets it for a value that is the whole token on its line.
+    ...lineFields(boundLineSha([LOW_ENTROPY_VALUE]), true),
   };
   const results: FileScanResult[] = [{ file, matches: [match] }];
   const ctx = { anchor: root, contentRoot: root, isValueBearing: () => true };
@@ -198,6 +202,7 @@ describe('a run bounds its scrypt work and owns its memo', () => {
     matchLength: 40,
     severity: 'high',
     ...valueFields(`row-value-${i}`),
+    ...lineFields(boundLineSha([`row-value-${i}`]), true),
   });
   const results = (n: number): FileScanResult[] => [{ file, matches: Array.from({ length: n }, (_, i) => match(i)) }];
 
@@ -426,6 +431,7 @@ describe('past the cap an entry in an old form still matches', () => {
       matchLength: 40,
       severity: 'high',
       ...valueFields(`row-value-${i}`),
+      ...lineFields(boundLineSha([`row-value-${i}`]), true),
     });
     const rs: FileScanResult[] = [{ file, matches: [match(0), match(1)] }];
     const run = new ContentKeyRun(1);

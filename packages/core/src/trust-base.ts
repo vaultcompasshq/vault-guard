@@ -53,6 +53,13 @@ import { DEFAULT_ENTROPY_THRESHOLD } from './utils/entropy';
 import { DEFAULT_FAIL_ON, isFailOnThreshold, type FailOnThreshold } from './utils/fail-on';
 import { fileSetGitEnv } from './utils/git-env';
 import { climbsOut } from './utils/dot-dot';
+import {
+  PathListingError,
+  decodeListing,
+  decodePathBytes,
+  escapePathBytes,
+  escapePathText,
+} from './utils/git-paths';
 
 /**
  * Repository config that must never decide what vault-guard reads, prepended
@@ -222,6 +229,78 @@ function repoRootOf(startDir: string, ref: string): string {
  * that does that is judged normally rather than swallowed by this rule.
  */
 export function assertTrustBaseResolvable(repoRoot: string, ref: string): void {
+  resolveTrustBase(repoRoot, ref);
+}
+
+/** The trust base of one run, resolved once. */
+export interface ResolvedTrustBase {
+  /** The name the run was given, for messages. */
+  name: string;
+  /** The commit id every base read of the run uses. */
+  commit: string;
+  /**
+   * The full ref name the given name stood for, or null when it was a commit
+   * id or an expression that names no ref.
+   */
+  refName: string | null;
+}
+
+/** A full object id, SHA-1 or SHA-256. */
+const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+/**
+ * The part of a revision that names a ref or an object, and the operators
+ * after it (`~2`, `^`, `^{commit}`, `@{1}`). Split at the first `^`, `~`, `:`
+ * or `@{`, none of which a ref name may contain.
+ */
+function splitRevision(rev: string): { head: string; suffix: string } {
+  const at = rev.search(/[\^~:]|@\{/);
+  return at === -1 ? { head: rev, suffix: '' } : { head: rev.slice(0, at), suffix: rev.slice(at) };
+}
+
+/** The namespaces git tries for a short name, in its order, after the name itself. */
+function refCandidates(name: string): string[] {
+  return [`refs/${name}`, `refs/tags/${name}`, `refs/heads/${name}`, `refs/remotes/${name}`, `refs/remotes/${name}/HEAD`];
+}
+
+/**
+ * Every ref the short name `name` could stand for, with the object each one
+ * points at. git resolves such a name by trying a fixed list of namespaces
+ * and taking the first that exists, so which ref a name means depends on what
+ * other refs exist. The run asks for all of them and decides for itself.
+ */
+function matchingRefs(repoRoot: string, name: string): Array<{ refName: string; oid: string }> | null {
+  const wanted = refCandidates(name);
+  const out = runGit(repoRoot, ['for-each-ref', '--format=%(objectname) %(refname)', ...wanted]);
+  if (out === null) return null;
+  const found: Array<{ refName: string; oid: string }> = [];
+  for (const line of out.split('\n')) {
+    if (line.length === 0) continue;
+    const space = line.indexOf(' ');
+    const refName = line.slice(space + 1);
+    // A pattern also matches refs below it (refs/heads/a matches refs/heads/a/b).
+    if (space > 0 && wanted.includes(refName)) found.push({ refName, oid: line.slice(0, space) });
+  }
+  return found;
+}
+
+/**
+ * Resolve the trust base ONCE, to a commit id, and refuse a name that could
+ * mean more than one ref.
+ *
+ * Every later read of the base (the config, the baseline, the listings) takes
+ * the commit id this returns, never the name again: a name is looked up each
+ * time it is used, and the run's inputs must all come from one commit.
+ *
+ * What is accepted without a namespace check: a full ref name (`refs/...`,
+ * which must exist exactly as written) and a full commit id. Any other name
+ * is checked against every namespace git would try for it. One match is used;
+ * more than one is refused with the candidates named, whichever of them git
+ * itself would have picked, because that pick follows namespace order and a
+ * tag is tried before a branch or a remote-tracking branch. A name with an
+ * operator after it (`main~1`) is judged on the part before the operator.
+ */
+export function resolveTrustBase(repoRoot: string, ref: string): ResolvedTrustBase {
   // A ref beginning with a dash would be handed to git as an OPTION rather
   // than as a revision, and `git ls-tree --upload-pack=...` is not a thing this
   // tool should be able to be talked into. Every such string also fails to
@@ -237,7 +316,67 @@ export function assertTrustBaseResolvable(repoRoot: string, ref: string): void {
     );
   }
 
-  const base = resolve(repoRoot, ref, 'commit');
+  const { head: namePart, suffix } = splitRevision(ref);
+  if (suffix.includes(':')) {
+    // `rev:path` names a file, and `:/text` searches commit messages across
+    // every ref, the pull request's own commits included.
+    throw new TrustBaseError(
+      `vault-guard: refusing "${ref}" as the trust base: a revision with a colon ` +
+        'names a path or a commit-message search, not a base commit. Pass the base ' +
+        'branch as a full ref name (for example refs/remotes/origin/main) or the ' +
+        'base commit id. Nothing was scanned.',
+    );
+  }
+
+  let base: string | null;
+  let refName: string | null = null;
+  if (FULL_OBJECT_ID.test(namePart)) {
+    base = resolve(repoRoot, `${namePart.toLowerCase()}${suffix}`, 'commit');
+  } else if (namePart.startsWith('refs/')) {
+    // Exactly this ref, or nothing: --verify takes a full name and applies no
+    // namespace search. The object id it prints is what gets peeled, so the
+    // name is not looked up a second time.
+    const exact = runGit(repoRoot, ['show-ref', '--verify', '--hash', '--', namePart]);
+    const oid = exact === null ? '' : exact.trim();
+    base = FULL_OBJECT_ID.test(oid) ? resolve(repoRoot, `${oid}${suffix}`, 'commit') : null;
+    if (base !== null) refName = namePart;
+  } else if (namePart === '' || namePart === '@') {
+    base = resolve(repoRoot, ref, 'commit');
+  } else {
+    const found = matchingRefs(repoRoot, namePart);
+    if (found === null) {
+      throw new TrustBaseError(
+        `vault-guard: cannot read control inputs from base ref "${ref}": git could not list ` +
+          `the refs of ${repositoryLabel(repoRoot)}. Nothing was scanned.`,
+      );
+    }
+    const candidates = found.map(f => f.refName);
+    // What git itself takes the bare name for. When that is none of the
+    // namespaced refs it is a ref directly under the git directory (HEAD,
+    // FETCH_HEAD and the like), which is one more thing the name can mean.
+    const own = runGit(repoRoot, ['rev-parse', '--verify', '--quiet', '--symbolic-full-name', namePart]);
+    const ownName = own === null ? '' : own.trim();
+    const direct = ownName.length > 0 && !candidates.includes(ownName);
+    if (direct) candidates.unshift(ownName);
+    if (candidates.length > 1) {
+      throw new TrustBaseError(
+        `vault-guard: refusing "${ref}" as the trust base: the name is ambiguous in ` +
+          `${repositoryLabel(repoRoot)}. It matches ${candidates.length} refs (${candidates.join(', ')}), ` +
+          'and git picks between them by namespace order, a tag before a branch, not by which one ' +
+          'is the base branch. Pass the full ref name (for example refs/remotes/origin/main) or ' +
+          'the base commit id. Nothing was scanned.',
+      );
+    }
+    if (found.length === 1 && !direct) {
+      base = resolve(repoRoot, `${found[0].oid}${suffix}`, 'commit');
+      if (base !== null) refName = found[0].refName;
+    } else {
+      // No namespaced ref: a ref under the git directory, an abbreviated
+      // object id, or nothing at all. Only one reading exists.
+      base = resolve(repoRoot, ref, 'commit');
+    }
+  }
+
   if (base === null) {
     throw new TrustBaseError(
       `vault-guard: cannot read control inputs from base ref "${ref}": it does ` +
@@ -265,14 +404,16 @@ export function assertTrustBaseResolvable(repoRoot: string, ref: string): void {
       `vault-guard: refusing "${ref}" as the trust base: it resolves to ${head}, ` +
         'the same commit as HEAD, so every control input would come from the tree ' +
         'being scanned and pull-request mode would be off while still reporting as ' +
-        'on. Pass the base branch (for example origin/main), not the head commit: ' +
+        'on. Pass the base branch (for example refs/remotes/origin/main), not the head commit: ' +
         'on a pull_request event github.sha is the merge commit, which is HEAD. ' +
         'Nothing was scanned.',
     );
   }
 
-  const baseTree = resolve(repoRoot, ref, 'tree');
-  const headTree = resolve(repoRoot, 'HEAD', 'tree');
+  // By commit id on both sides: the names were resolved above and are not
+  // looked up again.
+  const baseTree = resolve(repoRoot, base, 'tree');
+  const headTree = resolve(repoRoot, head, 'tree');
   if (baseTree !== null && headTree !== null && baseTree === headTree) {
     throw new TrustBaseError(
       `vault-guard: refusing "${ref}" as the trust base: it is a different ` +
@@ -280,10 +421,11 @@ export function assertTrustBaseResolvable(repoRoot: string, ref: string): void {
         'control input would come from the tree being scanned and there would be ' +
         'nothing for pull-request mode to compare. A pull request\'s merge ref ' +
         'looks exactly like this when the base has not moved. Pass the base ' +
-        'branch (for example origin/main), not the head or merge commit. ' +
+        'branch (for example refs/remotes/origin/main), not the head or merge commit. ' +
         'Nothing was scanned.',
     );
   }
+  return { name: ref, commit: base, refName };
 }
 
 export interface ControlFile {
@@ -710,8 +852,12 @@ function summariseBaselineChange(baseText: string | null, headText: string | nul
 }
 
 export interface TrustedControls {
-  /** The ref every control input was taken from. */
+  /** The ref every control input was taken from, as the run was given it. */
   ref: string;
+  /** The commit id that name resolved to, once: what every base read used. */
+  baseCommit: string;
+  /** The full ref name `ref` stood for, or null for a commit id or an expression naming no ref. */
+  baseRefName: string | null;
   /** The worktree root, which `trackedFiles` and the control paths are anchored to. */
   repoRoot: string;
   /** The base ref's config, validated, or `{}` when the base ref carries none. */
@@ -784,9 +930,9 @@ function printablePath(p: string): string {
  */
 function attributesChanges(
   repoRoot: string,
-  ref: string,
+  base: ResolvedTrustBase,
 ): Array<{ path: string; newMode: string; status: string }> {
-  return changedPathsAgainstBase(repoRoot, ref, ['.gitattributes'], '.gitattributes');
+  return changedPathsAgainstBase(repoRoot, base, ['.gitattributes'], '.gitattributes');
 }
 
 /**
@@ -797,50 +943,87 @@ function attributesChanges(
  */
 function controlFileChanges(
   repoRoot: string,
-  ref: string,
+  base: ResolvedTrustBase,
 ): Array<{ path: string; newMode: string; status: string }> {
   return changedPathsAgainstBase(
     repoRoot,
-    ref,
+    base,
     [...CONFIG_FILENAMES, BASELINE_FILENAME],
     'the vault-guard config and baseline files',
   );
 }
 
+/** A listing failure as the could-not-run error pull-request mode reports. */
+function asTrustBaseError(e: unknown): never {
+  if (e instanceof PathListingError) throw new TrustBaseError(e.message);
+  throw e;
+}
+
 function changedPathsAgainstBase(
   repoRoot: string,
-  ref: string,
+  base: ResolvedTrustBase,
   basenames: readonly string[],
   what: string,
 ): Array<{ path: string; newMode: string; status: string }> {
-  const base = resolve(repoRoot, ref, 'commit');
+  // The base by the commit id the run resolved, never by name a second time.
   const argv = [
     '-c', 'core.quotePath=false',
     'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames',
-    base ?? ref, 'HEAD', '--', ...basenames.map(name => `:(glob,icase)**/${name}`),
+    base.commit, 'HEAD', '--', ...basenames.map(name => `:(glob,icase)**/${name}`),
   ];
+  // Bytes, decoded only once they are known to be valid UTF-8 (utils/git-paths.ts).
   const r = spawnSync('git', argv, {
     cwd: repoRoot,
     env: fileSetGitEnv(),
-    encoding: 'utf-8',
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: HEAD_TREE_LISTING_MAX_BYTES,
   });
   if (r.error !== undefined || r.status !== 0) {
-    const stderr = typeof r.stderr === 'string' ? r.stderr.trim() : '';
+    const stderr = Buffer.isBuffer(r.stderr) ? r.stderr.toString('utf-8').trim() : '';
     throw new TrustBaseError(
-      `vault-guard: could not compare ${what} between base ref "${ref}" and HEAD: ` +
+      `vault-guard: could not compare ${what} between base ref "${base.name}" and HEAD: ` +
         `${stderr.length > 0 ? stderr : String(r.error ?? `git exited with status ${String(r.status)}`)}. ` +
         'Nothing was scanned.',
     );
   }
-  const parts = r.stdout.split('\0');
+  const listing = `the comparison of ${what} between base ref "${base.name}" and HEAD`;
+  try {
+    return parseRawDiff(decodeListing(r.stdout, listing), listing);
+  } catch (e) {
+    return asTrustBaseError(e);
+  }
+}
+
+/**
+ * Parse `git diff-tree --raw -z --no-renames` output: `:<old mode> <new mode>
+ * <old id> <new id> <status>` NUL `<path>` NUL per change. Every record is
+ * accounted for: one that is not in that shape throws, since a parser that
+ * stops at the first record it does not expect returns a short list that
+ * reads like a complete one.
+ */
+export function parseRawDiff(
+  text: string,
+  listing: string,
+): Array<{ path: string; newMode: string; status: string }> {
+  const parts = text.split('\0');
+  // Each record ends with a NUL, so a well-formed listing splits into pairs
+  // followed by one empty string.
+  if (parts.pop() !== '') throw new PathListingError('malformed', escapePathText(text.slice(-80)), listing);
+  if (parts.length % 2 !== 0) {
+    throw new PathListingError('malformed', escapePathText(parts[parts.length - 1] ?? ''), listing);
+  }
   const out: Array<{ path: string; newMode: string; status: string }> = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) {
+  const seen = new Set<string>();
+  for (let i = 0; i < parts.length; i += 2) {
     const meta = parts[i];
-    if (!meta.startsWith(':')) break;
-    const fields = meta.slice(1).split(' ');
-    out.push({ path: parts[i + 1], newMode: fields[1] ?? '', status: fields[4] ?? '' });
+    const fields = meta.startsWith(':') ? meta.slice(1).split(' ') : [];
+    const p = parts[i + 1];
+    if (fields.length !== 5 || fields[4].length !== 1 || p.length === 0) {
+      throw new PathListingError('malformed', escapePathText(meta), listing);
+    }
+    if (seen.has(p)) throw new PathListingError('duplicate', escapePathText(p), listing);
+    seen.add(p);
+    out.push({ path: p, newMode: fields[1], status: fields[4] });
   }
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
@@ -950,19 +1133,53 @@ export function listHeadTreeBlobs(
         'Nothing was scanned.',
     );
   }
-  const out = r.stdout;
+  try {
+    return parseTreeListing(r.stdout, repoRoot);
+  } catch (e) {
+    return asTrustBaseError(e);
+  }
+}
+
+const HEAD_TREE = 'the HEAD tree';
+
+/**
+ * Parse `git ls-tree -r -z` output into the absolute path and blob id of
+ * every regular file.
+ *
+ * Three things stop the listing, each a {@link PathListingError}:
+ *
+ *  - a path that is not valid UTF-8. The map is keyed by the decoded path,
+ *    and decoding replaces a bad sequence with U+FFFD, so such a path can
+ *    decode to the same string as another entry's. Every entry is checked,
+ *    whatever its type, since a directory, link or submodule under such a
+ *    name is as much a path the run cannot name;
+ *  - two entries with one path, however that came about (the same name twice
+ *    in one tree object, a component that resolves to another entry's path);
+ *  - a record that is not `<mode> SP <type> SP <object> TAB <path>`.
+ *
+ * Exported for the tests, which build listings no checkout could produce.
+ */
+export function parseTreeListing(out: Buffer, repoRoot: string): Map<string, string> {
   const files = new Map<string, string>();
+  const seen = new Set<string>();
   for (let start = 0; start < out.length; ) {
     let end = out.indexOf(0, start);
     if (end === -1) end = out.length;
-    const record = out.toString('utf-8', start, end);
+    const record = out.subarray(start, end);
     start = end + 1;
-    if (!record) continue;
-    const tab = record.indexOf('\t');
-    if (tab === -1) continue;
-    const [mode, type, oid] = record.slice(0, tab).split(' ');
+    if (record.length === 0) continue;
+    const tab = record.indexOf(0x09);
+    const meta = tab === -1 ? [] : record.toString('latin1', 0, tab).split(' ');
+    if (tab === -1 || tab === record.length - 1 || meta.length !== 3 || !/^[0-7]{6}$/.test(meta[0]) || !FULL_OBJECT_ID.test(meta[2])) {
+      throw new PathListingError('malformed', escapePathBytes(record), HEAD_TREE);
+    }
+    const rel = decodePathBytes(record.subarray(tab + 1), HEAD_TREE);
+    const abs = path.resolve(repoRoot, rel);
+    if (seen.has(abs)) throw new PathListingError('duplicate', escapePathText(rel), HEAD_TREE);
+    seen.add(abs);
+    const [mode, type, oid] = meta;
     if (type !== 'blob' || !isRegularFileMode(mode)) continue;
-    files.set(path.resolve(repoRoot, record.slice(tab + 1)), oid);
+    files.set(abs, oid);
   }
   return files;
 }
@@ -980,14 +1197,16 @@ export function listHeadTreeBlobs(
  */
 export function loadTrustedControls(startDir: string, ref: string): TrustedControls {
   const repoRoot = repoRootOf(startDir, ref);
-  assertTrustBaseResolvable(repoRoot, ref);
-  const attributes = attributesChanges(repoRoot, ref);
+  // Resolved once. From here the base is `base.commit`, a commit id: the
+  // name is used again only inside messages.
+  const base = resolveTrustBase(repoRoot, ref);
+  const attributes = attributesChanges(repoRoot, base);
 
   const searchDirs = searchDirsRelativeToRoot(startDir, repoRoot);
 
-  const baseConfig = findControlFileAtRef(repoRoot, ref, searchDirs, CONFIG_FILENAMES);
+  const baseConfig = findControlFileAtRef(repoRoot, base.commit, searchDirs, CONFIG_FILENAMES);
   const headConfig = findControlFileAtRef(repoRoot, 'HEAD', searchDirs, CONFIG_FILENAMES);
-  const baseBaseline = findControlFileAtRef(repoRoot, ref, searchDirs, [BASELINE_FILENAME]);
+  const baseBaseline = findControlFileAtRef(repoRoot, base.commit, searchDirs, [BASELINE_FILENAME]);
   const headBaseline = findControlFileAtRef(repoRoot, 'HEAD', searchDirs, [BASELINE_FILENAME]);
 
   assertBaseSideIsRegularFile(ref, 'config', baseConfig);
@@ -1047,12 +1266,14 @@ export function loadTrustedControls(startDir: string, ref: string): TrustedContr
       .filter((f): f is ControlFile => f !== null)
       .map(f => f.path),
   );
-  proposals.push(...otherControlFilesProposals(controlFileChanges(repoRoot, ref), described));
+  proposals.push(...otherControlFilesProposals(controlFileChanges(repoRoot, base), described));
   proposals.push(...attributesProposals(attributes));
 
   const headBlobs = listHeadTreeBlobs(repoRoot);
   return {
     ref,
+    baseCommit: base.commit,
+    baseRefName: base.refName,
     repoRoot,
     config,
     configPath: baseConfig?.path ?? null,

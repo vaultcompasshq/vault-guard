@@ -2364,3 +2364,67 @@ reviewed test value`, which runs the command as printed and scans again.
 one value, and the line says so. "Test path" is the path rule alone: a Rust
 `#[cfg(test)]` block in a source file does not count. The MCP server and the
 editor extension do not print the line.
+
+## A baseline entry of a value rule is bound to the whole source line
+
+A rule's match ends where its character class ends, so the matched text is
+used to find an entry and the line decides whether it applies.
+
+**The rule:** an entry with a `line_digest` (`vg-ld-v1`, scrypt over a hash of
+the line or lines the match touches, each trimmed of space, tab and carriage
+return) suppresses a finding only while that digest is equal. An entry without
+one, written by an earlier release, suppresses only a finding that is a
+complete token on its line; an unsure answer is no. A finding such an entry
+did not cover is reported, and the run says so in text and as the diagnostic
+`baseline.entry_not_applied`. The writer never writes a value-bearing entry
+without the digest: past the derivation cap it writes nothing and exits 2. The
+digest is slow for the reason the content fingerprint is, and the inner hash
+never leaves the process.
+
+Two copies of a file (blob and disk, or two conflict stages) with equal matched
+text are still one finding, paired on equal lines first. When their lines
+differ and the match is not a complete token in both, no entry suppresses that
+finding, because an entry describes one of the copies at most.
+
+**Enforced by:** `mergeCopies` in `packages/core/src/utils/content-source.ts`;
+`applyBaseline` in `packages/core/src/baseline.ts`;
+`bindLines` and `isWholeToken` in
+`packages/core/src/scanners/secret-scanner.ts`; `lineDigestV1` and
+`ContentKeyRun` in `packages/core/src/value-digest.ts`; `baselineCommand` in
+`packages/cli/src/commands/baseline.ts`; `baseline-line-binding.test.ts`.
+
+**Known limits.** Any edit to the line, one that leaves the value alone
+included, reports the finding again. Text on another line is not covered.
+
+## The trust base is resolved once, and an ambiguous name is refused
+
+**The rule:** `--trust-base` is resolved to a commit id before anything is
+read, and the config, the baseline and every comparison with the base use that
+id. A full ref name must exist exactly as written, and a full commit id is
+taken as it is. Any other name is checked against every namespace git tries;
+more than one match is exit 2 with the refs named, whichever git would pick.
+An operator (`main~1`) is judged on the name before it, and a revision with a
+colon is refused. The Action passes `refs/remotes/origin/<base>`.
+
+**Enforced by:** `resolveTrustBase` and `loadTrustedControls` in
+`packages/core/src/trust-base.ts`; `trust-base-ref.test.ts`;
+`action-run-script.test.ts` (`passes --trust-base on a pull_request event and
+nowhere else`).
+
+## A listed path is valid UTF-8 and listed once, or the scan stops
+
+**The rule:** paths are compared as text, so every git listing and directory
+walk is read as bytes and decoded only when it is valid UTF-8. A path that is
+not, a path listed twice (per stage, for a conflicted index), and a record
+that is not in the listing's format each make the run exit 2. No parser skips
+a record or stops at one. The message prints the path with every byte outside
+printable ASCII escaped.
+
+**Enforced by:** `packages/core/src/utils/git-paths.ts`; `parseTreeListing`
+and `parseRawDiff` in `packages/core/src/trust-base.ts`; `parseStagedRaw` in
+`packages/core/src/utils/git-utils.ts`; `collectGitPaths` in
+`packages/core/src/utils/file-utils.ts`; `git-paths.test.ts`;
+`path-bytes.test.ts`.
+
+**Known limits.** An ignore rule cannot exclude such a path: it stops the run
+before ignore rules are read.

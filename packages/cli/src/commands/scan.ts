@@ -16,6 +16,7 @@ import {
   loadBaseline,
   BaselineRefusedError,
   applyBaseline,
+  BASELINE_UNBOUND_DETAIL,
   BASELINE_OUTDATED_DETAIL,
   primeContentFingerprints,
   ContentKeyRun,
@@ -702,6 +703,7 @@ export async function scanCommand(
       suppressed: baselineSuppressed,
       legacySuppressed: baselineLegacySuppressed,
       legacyFileDigestSuppressed: baselineLegacyFileDigests,
+      unboundNotApplied: baselineUnboundNotApplied,
     } = applyBaseline(
       results,
       baselineLoad,
@@ -745,6 +747,20 @@ export async function scanCommand(
           matches: baselineLegacySuppressed,
           ...(baselineLegacyFileDigests > 0 ? { file_digest_matches: baselineLegacyFileDigests } : {}),
           detail: BASELINE_OUTDATED_DETAIL,
+        },
+      });
+    }
+    // A finding that matched an entry without a line_digest and is not a
+    // complete token on its line was not suppressed. It is reported like any
+    // finding; this says why the baseline did not cover it and how to fix it.
+    if (baselineUnboundNotApplied > 0) {
+      diagnostics.push({
+        code: 'baseline.entry_not_applied',
+        severity: 'warning',
+        ctx: {
+          path: baselineDiagnosticPath,
+          findings: baselineUnboundNotApplied,
+          detail: BASELINE_UNBOUND_DETAIL,
         },
       });
     }
@@ -1042,6 +1058,14 @@ export async function scanCommand(
         chalk.yellow(
           `Baseline outdated: ${baselineLegacySuppressed} of those matched an entry in the old ${oldFormat} format. ` +
             BASELINE_OUTDATED_DETAIL,
+        ),
+      );
+    }
+    if (baselineUnboundNotApplied > 0) {
+      console.log(
+        chalk.yellow(
+          `Baseline entry not applied: ${baselineUnboundNotApplied} finding(s) matched a baseline entry that has no line_digest. ` +
+            BASELINE_UNBOUND_DETAIL,
         ),
       );
     }

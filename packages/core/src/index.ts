@@ -50,6 +50,10 @@ export {
   TrustBaseError,
   loadTrustedControls,
   assertTrustBaseResolvable,
+  resolveTrustBase,
+  parseTreeListing,
+  parseRawDiff,
+  type ResolvedTrustBase,
   listHeadTreeFiles,
   listHeadTreeBlobs,
   HEAD_TREE_LISTING_MAX_BYTES,
@@ -74,13 +78,27 @@ export {
   primeContentFingerprints,
   contentRelPath,
   rootPositionalFingerprint,
+  lineDigestForMatch,
+  isWholeTokenMatch,
 } from './match-fingerprint';
+export {
+  PathListingError,
+  decodeDirEntryName,
+  decodeListing,
+  decodePathBytes,
+  escapePathBytes,
+  escapePathText,
+} from './utils/git-paths';
 export {
   CONTENT_FINGERPRINT_TAG,
   CONTENT_FINGERPRINT_SCRYPT,
   CONTENT_KEY_DERIVATION_CAP,
   ContentKeyRun,
   FILE_DIGEST_TAG,
+  LINE_DIGEST_TAG,
+  lineDigestV1,
+  boundLineSha,
+  boundLineText,
   fileDigestV2,
   legacyFileDigestSha256,
 } from './value-digest';

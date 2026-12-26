@@ -80,11 +80,14 @@ inputs:
       gets scanned, so a pull request cannot turn the scanner off in the same
       commit that carries the secret.
 
-      `auto` (the default) passes `--trust-base origin/$GITHUB_BASE_REF` when
+      `auto` (the default) passes
+      `--trust-base refs/remotes/origin/$GITHUB_BASE_REF` when
       `GITHUB_BASE_REF` is set, which is exactly the pull-request events, and
       passes nothing otherwise. Any other value is used as the ref verbatim and
       must be 1..200 chars of `[A-Za-z0-9._/@^~-]`, and must not begin with
-      `-`, so it cannot be read as an option by git.
+      `-`, so it cannot be read as an option by git. Give a full ref name
+      (`refs/remotes/origin/main`) or a commit id: a short name that matches
+      more than one ref is refused.
 
       There is deliberately NO value that turns pull-request mode off. On a
       same-repo `pull_request` event GitHub runs the workflow file from the pull
@@ -819,7 +822,7 @@ runs:
         # trust base is resolved from there, and every path it renders,
         # serialises into SARIF and fingerprints into the baseline is relative
         # to it. Left in the runner temp it would look for the repository in a
-        # directory that is not one, fail to resolve `origin/<base>`, and exit 2
+        # directory that is not one, fail to resolve the base ref, and exit 2
         # on EVERY pull-request run -- with a message telling the caller to
         # fetch the base branch with `fetch-depth: 0`, which they already did.
         # A permanently red required check explained by advice that cannot fix
@@ -843,7 +846,10 @@ runs:
         TRUST_ARGS=()
         if [[ "${VG_TRUST_BASE}" == "auto" ]]; then
           if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
-            TRUST_ARGS=(--trust-base "origin/${GITHUB_BASE_REF}")
+            # The full ref name, never the short `origin/<base>`: a short name
+            # is looked up across several namespaces, and the base must be
+            # the remote-tracking branch and nothing else.
+            TRUST_ARGS=(--trust-base "refs/remotes/origin/${GITHUB_BASE_REF}")
           fi
         else
           TRUST_ARGS=(--trust-base "${VG_TRUST_BASE}")
