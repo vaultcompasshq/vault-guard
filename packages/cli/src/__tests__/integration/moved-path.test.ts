@@ -73,14 +73,17 @@ describe('the directory of a pull-request run', () => {
     fs.symlinkSync('lenient', path.join(root, 'app'));
     write(root, 'lenient/other.txt', `token = "${TOKEN}"\n`);
     fs.symlinkSync('a.txt', path.join(root, 'app2', 'file-link'));
+    fs.symlinkSync('lenient', path.join(root, 'new-link'));
     commitAll(root, 'move');
     for (const target of ['app', 'app/other.txt', './app/']) {
       const r = runFrom(root, root, ['scan', target, '--trust-base', base]);
       expect(r.out).toContain('goes through "app", a symlink in the checkout');
       expect(r.code).toBe(2);
     }
-    // A named file link is judged as the link it is, and a missing name as before.
-    expect(runFrom(root, root, ['scan', 'app2/file-link', 'app2', '--trust-base', base]).out).not.toContain('goes through');
+    // A name that was no directory at the base is judged as it is.
+    const other = runFrom(root, root, ['scan', 'app2/file-link', 'app2', 'new-link', '--trust-base', base]);
+    expect(other.out).not.toContain('goes through');
+    expect(other.code).toBe(0);
     expect(runFrom(root, root, ['scan', '.', '--trust-base', base]).code).toBe(1);
   }, 120_000);
 

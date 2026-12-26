@@ -39,6 +39,7 @@ import {
   climbsOut,
   escapePathText,
   linkInWorkingTree,
+  isDirectoryAtBase,
   type FailOnThreshold,
   type PullRequestSkips,
   type TrustBaseReport,
@@ -301,10 +302,15 @@ export async function scanCommand(
       })();
       // A pull request can turn the named directory, or one on the way to it,
       // into a link to somewhere else, and the scan would then not cover what
-      // the caller named. A named file link is judged as the link it is.
+      // the caller named. A name that was no directory is judged as it is.
       const link = ((): string | null => {
         try {
-          return linkInWorkingTree(namedFileLink ? dirname(given) : given, controls.repoRoot);
+          const above = linkInWorkingTree(dirname(given), controls.repoRoot);
+          if (above !== null || namedFileLink || !fs.lstatSync(given).isSymbolicLink()) return above;
+          // A link to a directory is reported and not followed. That is not
+          // enough when the name was a directory before the change.
+          const named = relative(controls.repoRoot, pathJoin(canonicalPath(dirname(given)), basename(given)));
+          return !climbsOut(named) && !isAbsolute(named) && isDirectoryAtBase(controls, named) ? named : null;
         } catch {
           return null; // Not on disk: reported below, or by the scan itself.
         }

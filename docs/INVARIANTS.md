@@ -2434,9 +2434,10 @@ decide which directory that is. With `--trust-base`, a run whose directory was
 reached through a symlink in a checkout, or is a submodule, is exit 2. The Action
 checks every part of its `path` input the same way. A symlink outside any
 repository is fine, and so is a checkout in a directory of the workspace, or one
-inside another checkout when it contains the pull request. A scan target that is
-a directory symlink in the checkout, or goes through one, is exit 2 as well; a
-named file symlink is judged as the link it is.
+inside another checkout when it contains the pull request. A scan target that goes
+through a directory symlink in the checkout is exit 2 as well, and so is one that
+was a directory at the base and is a symlink now. Any other named symlink is
+judged as the link it is.
 
 **Enforced by:** `resolveTrustBase`, `resolveName` and `loadTrustedControls` in
 `packages/core/src/trust-base.ts`; `trust-base-ref.test.ts`;

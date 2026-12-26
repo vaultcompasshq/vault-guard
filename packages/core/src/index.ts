@@ -51,6 +51,7 @@ export * from './baseline';
 export {
   TrustBaseError,
   loadTrustedControls,
+  isDirectoryAtBase,
   assertTrustBaseResolvable,
   resolveTrustBase,
   parseTreeListing,

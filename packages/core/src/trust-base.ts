@@ -204,6 +204,16 @@ function repoRootOf(startDir: string, ref: string): string {
 }
 
 /**
+ * Whether a path relative to the worktree root is a directory, or a submodule,
+ * in the base commit. A git call that fails counts as yes, so the caller stops.
+ */
+export function isDirectoryAtBase(controls: Pick<TrustedControls, 'repoRoot' | 'baseCommit'>, name: string): boolean {
+  const at = name.split(path.sep).join('/');
+  const out = runGit(controls.repoRoot, ['ls-tree', '-d', '-z', '--full-tree', controls.baseCommit, '--', at]);
+  return out === null || out !== '';
+}
+
+/**
  * Refuse a directory the change can point somewhere else.
  *
  * The config and the baseline are looked for from the run's directory upward.
