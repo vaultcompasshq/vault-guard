@@ -794,7 +794,7 @@ export class PreCommitHook {
 
     let hooksPath = '';
     try {
-      hooksPath = execSync('git config --get core.hooksPath', {
+      hooksPath = execSync('git -c safe.bareRepository=explicit config --get core.hooksPath', {
         cwd,
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -1602,7 +1602,7 @@ export class PreCommitHook {
 
   private resolveGitDir(cwd: string): string | null {
     try {
-      const rel = execSync('git rev-parse --git-dir', {
+      const rel = execSync('git -c safe.bareRepository=explicit rev-parse --git-dir', {
         cwd,
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -1621,7 +1621,7 @@ export class PreCommitHook {
    */
   private resolveWorktreeRoot(cwd: string): string | null {
     try {
-      const rel = execSync('git rev-parse --show-toplevel', {
+      const rel = execSync('git -c safe.bareRepository=explicit rev-parse --show-toplevel', {
         cwd,
         encoding: 'utf-8',
         stdio: ['ignore', 'pipe', 'pipe'],

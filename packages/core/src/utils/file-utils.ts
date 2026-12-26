@@ -6,6 +6,7 @@ import ignore from 'ignore';
 import { DiagnosticBus } from '../diagnostics';
 import { GitError } from '../errors';
 import { inspectWorktree, wantsWorktreeCopy, type TrackedEntry } from './content-source';
+import { refuseCommittedRepository } from './committed-repository';
 import { GIT_PINS, fileSetGitEnv } from './git-env';
 import { climbsOut } from './dot-dot';
 import { PathListingError, decodeDirEntryName, decodeListing, escapePathText } from './git-paths';
@@ -879,6 +880,7 @@ function collectGitPaths(
   outer: boolean,
 ): void {
   const git = (cwd: string, args: string[]): string => runFileSetGit(cwd, args, bus);
+  refuseCommittedRepository(dir, fileSetGitEnv());
   const top = canonicalPath(git(dir, ['rev-parse', '--show-toplevel']).trim());
   if (visitedRepos.has(`${top}\0${dir}`)) return;
   visitedRepos.add(`${top}\0${dir}`);

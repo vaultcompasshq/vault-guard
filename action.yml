@@ -866,8 +866,19 @@ runs:
             }
             base_git() {
               GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/vault-guard-no-grafts \
-                git -c core.useReplaceRefs=false -c core.commitGraph=false -c diff.relative=false "$@"
+                git -c safe.bareRepository=explicit -c core.useReplaceRefs=false -c core.commitGraph=false -c diff.relative=false "$@"
             }
+            # Git takes a directory holding HEAD, objects and refs for a
+            # repository, and a pull request can commit those. The setting
+            # above stops that from git 2.38; this does on any version.
+            LOOK="$(pwd -P)"
+            while [[ ! -e "${LOOK}/.git" ]]; do
+              if [[ -e "${LOOK}/HEAD" && -e "${LOOK}/objects" && -e "${LOOK}/refs" ]]; then
+                could_not_run 'a directory on the scan path holds HEAD, objects and refs, so git would read it as a repository of its own. Remove those files, or scan from the root of the checkout.'
+              fi
+              if [[ "${LOOK}" == "/" ]]; then break; fi
+              LOOK="$(dirname "${LOOK}")"
+            done
             if [[ ! "${VG_PR_BASE_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
               could_not_run 'the event names a base branch and no base commit. Pass the base in the trust-base input.'
             fi
@@ -896,10 +907,11 @@ runs:
             if ! BASE_REFS="$(base_git for-each-ref --format='%(objectname) %(refname)' "${BASE_REF_NAME}")"; then
               could_not_run 'git could not list the refs of the checkout.'
             fi
+            TIP_SEEN=0
             while read -r TIP_ID TIP_NAME; do
-              if [[ "${TIP_NAME}" != "${BASE_REF_NAME}" || "${TIP_ID}" == "${BASE_COMMIT}" ]]; then
-                continue
-              fi
+              if [[ "${TIP_NAME}" != "${BASE_REF_NAME}" ]]; then continue; fi
+              TIP_SEEN=1
+              if [[ "${TIP_ID}" == "${BASE_COMMIT}" ]]; then continue; fi
               if ! RULES="$(base_git diff-tree -r --no-renames --name-only "${BASE_COMMIT}" "${TIP_ID}" -- \
                 ':(top,glob,icase)**/.vault-guard.json' \
                 ':(top,glob,icase)**/.vault-guard.local.json' \
@@ -910,6 +922,9 @@ runs:
                 could_not_run "the vault-guard config or baseline on ${GITHUB_BASE_REF} has changed since this pull request was last merged with it. Update this branch from ${GITHUB_BASE_REF} and push."
               fi
             done <<< "${BASE_REFS}"
+            if (( TIP_SEEN == 0 )); then
+              could_not_run "the base branch ${GITHUB_BASE_REF} is not in the checkout, so whether its rules have changed is not known. Set fetch-depth: 0 on actions/checkout."
+            fi
             printf 'vault-guard: base branch %s, read at commit %s (%s)\n' "${GITHUB_BASE_REF}" "${BASE_COMMIT}" "${BASE_FROM}"
             TRUST_ARGS=(--trust-base "${BASE_COMMIT}")
           fi

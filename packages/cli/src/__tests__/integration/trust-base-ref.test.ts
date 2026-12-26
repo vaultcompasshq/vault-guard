@@ -390,6 +390,7 @@ describe('--trust-base resolves one ref, once', () => {
     }));
     const calls = stubCalls(log);
     expect(calls.length).toBeGreaterThan(10);
+    expect(calls.filter(c => !c.args.includes('safe.bareRepository=explicit')).map(c => c.args.join(' '))).toEqual([]);
     const unpinned = calls
       .filter(c => !(c.args.includes('core.useReplaceRefs=false') && c.args.includes('core.commitGraph=false')))
       .map(c => c.args.join(' '))

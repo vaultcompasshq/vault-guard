@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { GitError } from '../errors';
+import { refuseCommittedRepository } from './committed-repository';
 import { GIT_PINS } from './git-env';
 import type { IgnoreDirectiveHits, PlaceholderSkipHits, SecretScanner } from '../scanners/secret-scanner';
 import type { MatchSource, SecretMatch } from '../types';
@@ -1072,6 +1073,7 @@ export function listNamedTrackedFiles(
     if (!isInsideGit(dir)) continue;
     let top = topByDir.get(dir);
     if (top === undefined) {
+      refuseCommittedRepository(dir, env);
       top = canonical(runContentGit(dir, ['rev-parse', '--show-toplevel'], env).trim());
       topByDir.set(dir, top);
     }

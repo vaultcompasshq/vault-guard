@@ -12,6 +12,7 @@ import {
   dropHeaderOnlyTwins,
   type TrackedEntry,
   isInsideGitWorkTree,
+  refuseCommittedRepository,
   DiagnosticBus,
   loadBaseline,
   BaselineRefusedError,
@@ -482,6 +483,7 @@ export async function scanCommand(
     let results;
 
     if (staged) {
+      refuseCommittedRepository(cwd);
       if (!isInsideGitWorkTree(cwd)) {
         console.error(chalk.red('❌ Error:'), chalk.white('Not a git repository (or outside a work tree).'));
         flushDeferred();

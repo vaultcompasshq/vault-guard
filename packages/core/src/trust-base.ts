@@ -51,6 +51,7 @@ import { listConfigSearchDirs, parseConfigText, type VaultGuardConfig } from './
 import { BASELINE_FILENAME, parseBaselineText, type BaselineEntry } from './baseline';
 import { DEFAULT_ENTROPY_THRESHOLD } from './utils/entropy';
 import { DEFAULT_FAIL_ON, isFailOnThreshold, type FailOnThreshold } from './utils/fail-on';
+import { refuseCommittedRepository } from './utils/committed-repository';
 import { GIT_PINS, fileSetGitEnv } from './utils/git-env';
 import { climbsOut } from './utils/dot-dot';
 import {
@@ -184,6 +185,11 @@ export function repositoryLabel(repoRoot: string): string {
  * candidate paths would be `../../.vault-guard.json`.
  */
 function repoRootOf(startDir: string, ref: string): string {
+  try {
+    refuseCommittedRepository(startDir, fileSetGitEnv());
+  } catch (err) {
+    throw new TrustBaseError(err instanceof Error ? err.message : String(err));
+  }
   const out = runGit(startDir, ['rev-parse', '--show-toplevel']);
   const root = out === null ? '' : out.trim();
   if (!root) {

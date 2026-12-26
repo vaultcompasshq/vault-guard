@@ -57,6 +57,7 @@ describe('staged diff argv', () => {
     expect([...STAGED_DIFF_ARGV]).toEqual([
       '-c', 'diff.relative=false',
       '-c', 'core.quotePath=false',
+      '-c', 'safe.bareRepository=explicit',
       'diff', '--cached', '--raw', '--no-abbrev', '--diff-filter=ACMRT',
       '--ignore-submodules=all', '-z',
     ]);

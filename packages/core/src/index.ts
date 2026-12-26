@@ -38,6 +38,7 @@ export {
   type ClockMeasure,
   type ScanClock,
 } from './utils/scan-clock';
+export * from './utils/committed-repository';
 export * from './utils/git-env';
 export { climbsOut } from './utils/dot-dot';
 export * from './utils/read-no-follow';

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A scan started in a subdirectory uses only the repository a `.git` entry names. A directory of ordinary files that git would accept as a repository (`HEAD`, `objects` and `refs`) is now refused with exit 2 and its path, in every mode and in the Action.
 - With `--trust-base`, a file added on the head whose path is spelled like the base read made the run stop with a false parse error (exit 2). The base's config and baseline are now read by object id, and a file git lists but cannot read stops the run with a message that says so.
 - `fingerprint.cap_exceeded` no longer counts a file whose finding a baseline entry in the old plain SHA-256 `file_digest` form suppressed (issue 284). Such an entry needs no slow digest, yet past the derivation cap its file was counted in `file_digests` as one that got none. The number is now the files a baseline entry needed a digest of and did not get one for, and the diagnostic and the text line say so. A finding that an old-form entry still suppresses does not by itself count its file; an old-form entry whose file has changed since suppresses nothing, and past the cap its file is still counted. The old form is also compared first, so a file whose findings are all matched in that form costs one read and two fast hashes of its bytes, however many findings it has, and no slow derivation; it still takes its place in the 10,000 per run. Findings, severities, fingerprints, what a baseline suppresses and exit codes are unchanged.
 

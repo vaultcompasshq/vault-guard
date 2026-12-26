@@ -1,4 +1,11 @@
 /**
+ * Git takes a directory holding HEAD, objects and refs for a repository, and
+ * those can be committed files. With this it uses one only when told to by
+ * GIT_DIR. See utils/committed-repository.ts, which covers git before 2.38.
+ */
+export const NO_BARE_DISCOVERY: readonly string[] = ['-c', 'safe.bareRepository=explicit'];
+
+/**
  * Configuration set on the command line of every git call that reads the base,
  * the head or the file set. The command line outranks every file git reads
  * configuration from. A replace ref stands in for another object, and a
@@ -9,6 +16,7 @@ export const GIT_PINS: readonly string[] = [
   'core.useReplaceRefs=false',
   '-c',
   'core.commitGraph=false',
+  ...NO_BARE_DISCOVERY,
 ];
 
 /** /dev/null is not a directory, so nothing can exist under it. */

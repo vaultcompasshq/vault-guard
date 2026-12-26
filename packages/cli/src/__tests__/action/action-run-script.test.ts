@@ -28,6 +28,7 @@
 import { execFileSync } from 'child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -968,6 +969,22 @@ describe('action.yml "Run vault-guard", the base commit of a pull request', () =
     expectStopped(run(p, { VG_PR_BASE_SHA: 'a'.repeat(40) }), 'fetch-depth: 0');
     expectStopped(run(p, { VG_PR_BASE_SHA: '' }), 'no base commit');
     expectStopped(run(p, { VG_PR_BASE_SHA: 'main' }), 'no base commit');
+  });
+
+  it('stops when the base branch is not in the checkout', () => {
+    const p = pull();
+    git(p.runner.workspace, 'update-ref', '-d', 'refs/remotes/origin/main');
+    expectStopped(run(p), 'the base branch main is not in the checkout');
+  });
+
+  it('stops when the scan path is a repository made of committed files', () => {
+    const p = pull({ path: 'sub' });
+    const sub = path.join(p.runner.workspace, 'sub');
+    git(p.runner.dir, 'init', '-q', '--bare', path.join(p.runner.dir, 'bare'));
+    for (const name of ['HEAD', 'objects', 'refs']) {
+      cpSync(path.join(p.runner.dir, 'bare', name), path.join(sub, name), { recursive: true });
+    }
+    expectStopped(run(p), 'holds HEAD, objects and refs');
   });
 
   it('an explicit input is passed as it is, with no lookup', () => {

@@ -2423,7 +2423,8 @@ Under `auto` the Action passes a commit id. On `pull_request` with GitHub's own
 merge checked out (HEAD is `github.sha`, two parents, the second the pull
 request's head) it is the first parent; otherwise it is the event's base commit.
 A ref in the checkout never chooses it: `refs/remotes/origin/<base>` is only
-compared with it, and a config or baseline that differs there is exit 2.
+compared with it. It has to be in the checkout, and a config or baseline that
+differs there is exit 2.
 
 **Enforced by:** `resolveTrustBase`, `resolveName` and `loadTrustedControls` in
 `packages/core/src/trust-base.ts`; `trust-base-ref.test.ts`;
@@ -2435,6 +2436,22 @@ branches whose names differ only in case share one file, so after a fetch
 either name can show the other's commit. Only a full commit id is safe there.
 `HEAD~1` on a pull request is a commit the pull request chose; it is for local
 use.
+
+## The repository is the one a `.git` entry names
+
+**The rule:** git also accepts a directory that holds `HEAD`, `objects` and
+`refs` as a repository, and those can be ordinary committed files with a
+`config` beside them. No mode uses one. Before the first git call in a
+directory, every directory up to the nearest `.git` is checked, and one that
+holds the three is exit 2 with its path. Every git call also carries
+`safe.bareRepository=explicit`, which git reads from 2.38. A repository named by
+`GIT_DIR` (a hook's) is used as before.
+
+**Enforced by:** `refuseCommittedRepository` in
+`packages/core/src/utils/committed-repository.ts`;
+`committed-repository.test.ts`; `trust-base-ref.test.ts` (`every git call after
+the repository is found carries the pins`); `action-run-script.test.ts` (`stops
+when the scan path is a repository made of committed files`).
 
 ## A listed path is valid UTF-8 and listed once, or the scan stops
 

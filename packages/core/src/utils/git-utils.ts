@@ -2,6 +2,8 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { GitError } from '../errors';
+import { refuseCommittedRepository } from './committed-repository';
+import { NO_BARE_DISCOVERY } from './git-env';
 import { decodeTextBuffer } from './text-decode';
 import { FileTooLargeError, MAX_SCAN_FILE_BYTES } from './scan-file';
 import { PathListingError, decodeListing, escapePathText } from './git-paths';
@@ -27,7 +29,7 @@ import { PathListingError, decodeListing, escapePathText } from './git-paths';
  * These are `-c key=value` arguments in the argv array, not a `git config`
  * write: nothing on the user's disk is modified.
  */
-const FORCED_GIT_CONFIG = ['-c', 'diff.relative=false', '-c', 'core.quotePath=false'];
+const FORCED_GIT_CONFIG = ['-c', 'diff.relative=false', '-c', 'core.quotePath=false', ...NO_BARE_DISCOVERY];
 
 /**
  * Resolve symlinks in a directory path, falling back to the input when it
@@ -76,6 +78,7 @@ export function getGitWorkTreeRoot(cwd: string = process.cwd(), env?: NodeJS.Pro
   const key = `${env === undefined ? 'inherited' : 'given'}\0${cwd}`;
   const cached = worktreeRootCache.get(key);
   if (cached !== undefined) return cached;
+  refuseCommittedRepository(cwd, env);
   const args = [...FORCED_GIT_CONFIG, 'rev-parse', '--show-toplevel'];
   let out: string;
   try {
