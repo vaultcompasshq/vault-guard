@@ -210,7 +210,7 @@ describe('data-file false positives: demotion and grouping', () => {
       expect(m.severity).toBe('low');
       expect(m.demotion).toMatchObject({ from: 'critical', reason: 'data-uri-binary-payload', media_type: 'image/png', family: 'image', format: '.png' });
       expect(r.doc.run.demoted_matches).toBe(1);
-      expect(r.doc.run.demoted_by_reason).toEqual({ 'data-uri-binary-payload': 1, 'base64-binary-run': 0 });
+      expect(r.doc.run.demoted_by_reason).toEqual({ 'data-uri-binary-payload': 1, 'base64-binary-run': 0, 'placeholder-phrase': 0 });
       expect(r.doc.run.blocking_matches).toBe(0);
       expect(r.doc.run.blocking_matches).toBe(blockingOf(r.doc));
     });

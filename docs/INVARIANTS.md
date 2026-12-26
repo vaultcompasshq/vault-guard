@@ -1483,6 +1483,72 @@ MEDIA_TYPE_ROWS`), `content-demotion.test.ts` (`demotion in scanContent`,
 demoted`, `U13: run starts are found by one lazy linear sweep per copy`) and
 `merge-copies.test.ts` (`U14: mergeCopies keeps the higher-severity copy`).
 
+## A value that says it is not a credential is lowered, never dropped, and only by a closed list
+
+The rule (issue 230): a match of the built-in `api-key-generic` or
+`secret-generic` is lowered to low, with a demotion record (from, reason
+`placeholder-phrase`), only when all of these hold.
+
+- Its value, split on `-` and `_`, holds one of `PLACEHOLDER_PHRASES` as
+  consecutive whole words. Each phrase names a credential and denies it (`not a
+  credential`, `api key not needed`, `this key is not needed`). A word of a
+  phrase never matches inside a longer word.
+- At most three words stand beside the phrase, of at most 24 letters together.
+- Everything in the value is a word: ASCII letters with at most a leading
+  capital, under 20 letters, with a vowel (`y` counts) and no run of five
+  consonants; a single letter is `a` or `i`. The value is at most 120
+  characters. One digit, one capital inside a word, a value all in capitals, or
+  any other character, and the finding keeps its severity whatever phrase is
+  there. Camel case is not split.
+- The assignment stands alone on its line. The two rules capture letters,
+  digits, `-` and `_`, so a longer value is read in part; a part that denies
+  being a credential says nothing about the rest. Key and value are on one line.
+  A quoted value closes with its own quote. After the value the line holds only
+  whitespace and `,` `;` `)` `]` `}`: no comment, no second field, no operator.
+  The next line that is not blank or a line comment does not start with a
+  string, a prefixed string or one of `+ . & | \ % ? < ^ , ;`, is not indented
+  deeper than the key's line, and does not start with `-` at its indentation.
+  The line before that is not blank or a line comment does not end in one of
+  `\ + - * / % & | ^ < > = ? . ~ !`. Those two lists of characters are the whole
+  check on the lines around the value.
+
+It is a demotion like the one above: the rule id, the position and every
+fingerprint are unchanged, the finding stays in the text, JSON and SARIF with
+the reason, `run.demoted_by_reason` counts it, `--fail-on low` blocks on it, and
+the baseline writer treats it as a demoted match. No other rule is lowered by it:
+not `password-in-code`, not `bearer-token`, no provider-format rule, and not a
+rule from `extra_patterns` that takes one of the two ids. No config key, flag,
+path or file in the tree turns it on, off or wider, so a pull request cannot
+either; the list changes only in the source, with the test that holds it.
+
+Why phrases and not words: a passphrase a person picks is also a row of ordinary
+words and holds `not`, `no`, `never` or `blank`, and the everyday words key and
+token, as readily as a placeholder does. "Three or more English words", with or
+without a negating word, lowers `Correct-Horse-Battery-Staple` or
+`no-place-like-home-dorothy`; those have to keep blocking.
+
+What stays a false block, on purpose: a descriptive value with no listed phrase
+(`weekday-lookup-salt-phrase`, `value-is-injected-at-runtime`), a denial that
+does not name a credential (`leave-empty-for-anonymous-access`,
+`not-needed-in-this-job`) or that names a bare key or token
+(`no-key-required-for-local-models`), a listed phrase in a value with a digit or
+with more than three other words, and a value that does not stand alone: one with
+a comment after it, or a JSON field with another field on the next line. An
+inline directive or a baseline entry is the answer for those.
+
+Boundary: the checks are of shape, not of meaning. A value that holds a listed
+phrase, meets the word, count and letter limits above and stands alone on its
+line is reported at low whatever its other words are, a passphrase or made-up
+words included.
+
+Enforced by: `packages/core/src/utils/placeholder-phrase.ts`
+(`readsAsPlaceholderPhrase`, `standsAloneOnItsLine`) and `placeholderPhraseDemotion` in
+secret-scanner.ts. Tests: core `placeholder-phrase.test.ts` (`holds exactly these
+phrases, so a change to it has to change this test`, `real-shaped and
+human-chosen values keep high and carry no record`, `never, whatever phrase it
+holds`, `the value has to stand alone on its line`, `only api-key-generic and
+secret-generic`, `nothing leaves the report`) and the CLI file of the same name.
+
 ## Grouping is presentation: every member is a finding
 
 The rule: five or more reported matches of one rule in one copy, in the same

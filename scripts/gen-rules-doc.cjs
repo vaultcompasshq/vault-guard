@@ -113,6 +113,37 @@ function main() {
       'exactly on the boundary.',
   );
   lines.push('');
+  // Written by hand from packages/core/src/utils/placeholder-phrase.ts; update it when that changes.
+  lines.push('## Values that say they are not a credential');
+  lines.push('');
+  lines.push(
+    'A finding of `api-key-generic` or `secret-generic` is reported at `low` instead of its own severity when ' +
+      'its value says in words that it is not a credential and the conditions below hold, for example `leave-blank-this-key-is-not-needed` or ' +
+      '`stated-openly-not-a-credential`. The finding stays in every report, with a `demotion` record whose reason is ' +
+      '`placeholder-phrase`. The phrases are a closed list, `PLACEHOLDER_PHRASES` in ' +
+      '`packages/core/src/utils/placeholder-phrase.ts` (`not a credential`, `not an api key`, `api key not needed`, ' +
+      '`this key is not needed` and the like), and nothing in a repository changes it.',
+  );
+  lines.push('');
+  lines.push(
+    'Beside the phrase the value may hold at most three other words, of at most 24 letters together. Every word, ' +
+      'split on `-` and `_`, is ASCII letters with at most a leading capital, under 20 of them, with a vowel (`y` ' +
+      'counts) and no run of five consonants; a single letter has to be `a` or `i`. A digit, a capital inside a word ' +
+      'or any other character keeps the severity. These are checks of shape, not of meaning: a value that meets all ' +
+      'of them is lowered whatever its other words are. A value with no listed phrase keeps its severity even when ' +
+      'it is only ordinary words, because a passphrase a person picks looks the same.',
+  );
+  lines.push('');
+  lines.push(
+    'The assignment also has to stand alone, or the severity is kept. Key and value are on one line; after the value ' +
+      '(and its closing quote) the line holds only whitespace and the characters `,` `;` `)` `]` `}`, so no comment ' +
+      'and no second field; the next line that is not blank or a line comment does not start with a string or one ' +
+      'of `+ . & | \\ % ? < ^ , ;`, is not indented deeper than the line of the key and does not start with `-` at its ' +
+      'indentation; and the line before, blank and comment lines aside, does not end in one of ' +
+      '`\\ + - * / % & | ^ < > = ? . ~ !`. A field of a JSON object with another field on the ' +
+      'next line is therefore not lowered, because that line starts with a string.',
+  );
+  lines.push('');
   // Written by hand from isNonSecretConnectionString and isPlaceholderSecret in
   // packages/core/src/utils/placeholder.ts; update it when those change.
   lines.push('## Connection strings that are not reported');

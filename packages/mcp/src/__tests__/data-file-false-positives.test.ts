@@ -194,7 +194,7 @@ describe('U10: MCP summaries count matches, and state groups and demotions besid
       expect(res.summary).toMatchObject({ total_matches: 0, demoted_matches: 0, match_groups: 0 });
       expect((res.json as Doc).run).toMatchObject({
         demoted_matches: 0,
-        demoted_by_reason: { 'data-uri-binary-payload': 0, 'base64-binary-run': 0 },
+        demoted_by_reason: { 'data-uri-binary-payload': 0, 'base64-binary-run': 0, 'placeholder-phrase': 0 },
         match_groups: 0,
         grouped_matches: 0,
       });
