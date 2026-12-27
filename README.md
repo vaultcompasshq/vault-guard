@@ -83,7 +83,7 @@ Add to your MCP config (`~/.cursor/mcp.json`, `claude_desktop_config.json`, etc.
 The form above installs the latest version each time the editor starts. To pin one, use the same config with the version in the package argument:
 
 ```json
-      "args": ["-y", "@vaultcompass/vault-guard-mcp@1.15.5"]
+      "args": ["-y", "@vaultcompass/vault-guard-mcp@1.16.0"]
 ```
 
 vault-guard exposes `scan_text`, `scan_file`, and `scan_workspace` tools. Your AI agent can call them before applying any edit that touches secrets.
@@ -468,11 +468,13 @@ same workflow, permissions and pin included.
 No `version` input in that example, because the default is the scanner version
 this Action tag shipped with. Leaving it out is the recommended shape: the tag
 then decides the scanner, and there is one pin to bump instead of two that can
-disagree.
+disagree. From `@v1.16.0` the Action refuses a `version` below 1.16.0 on every
+event, so a workflow that sets an older one has to remove the input or raise
+it.
 
 **The Action tag and the scanner version are separate numbers, and they do not
-have to match.** `vaultcompasshq/vault-guard@v1.15.5` installs
-`@vaultcompass/vault-guard@1.15.5`. This is a package release, so the two move
+have to match.** `vaultcompasshq/vault-guard@v1.16.0` installs
+`@vaultcompass/vault-guard@1.16.0`. This is a package release, so the two move
 together. They are still allowed to come apart: `vaultcompasshq/vault-guard@v1.7.4`
 installed `@vaultcompass/vault-guard@1.7.0`, because that release changed the
 Action and nothing in the scanner, so there was no new scanner to publish. Read

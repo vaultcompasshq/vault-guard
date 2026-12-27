@@ -275,28 +275,35 @@ accepted, and stayed green, after the action started refusing it.
 
 Passing the semver pattern proves the input names a version. It says nothing
 about whether that version understands the arguments this tag is about to hand
-it, and the input exists precisely so a consumer can pin a scanner OTHER than
-the one the tag shipped with. Version skew is therefore a supported
-configuration that can produce an unsupported argument vector.
+it, or makes the checks this tag relies on, and the input exists precisely so a
+consumer can pin a scanner OTHER than the one the tag shipped with. Version skew
+is therefore a supported configuration that can produce an unsupported argument
+vector, or a run by older rules than the tag was written for.
 
-The step declares the oldest scanner this tag can drive and refuses anything
-below it, naming both numbers and the flag that set the floor. The floor is a
-property of THE FLAGS THIS TAG PASSES rather than of the tag number: raise it in
-the same commit that starts passing a newer flag. Today it is 1.7.0, set by
-`--trust-base`.
+The step declares the oldest scanner this tag can be run with and refuses
+anything below it, on every event, naming both numbers and what set the floor.
+The floor is a property of WHAT THIS TAG PASSES AND RELIES ON rather than of the
+tag number: raise it in the same commit that starts passing a newer flag or
+starts relying on a newer check. Through tag v1.15.5 it was 1.7.0, set by the
+`--trust-base` flag. Today it is 1.16.0: a scanner from 1.7.0 to 1.15.5 accepts
+every argument this tag passes and runs to the end, without the checks 1.16.0
+added to how `--trust-base` reads the base commit and to how a baseline entry is
+matched, so the tag refuses it.
 
-The comparison is component by component and never textual, because `1.10.0`
-sorts below `1.7.0` as a string and above it as a version, so a lexicographic
+The comparison is component by component and never textual, because `1.100.0`
+sorts below `1.16.0` as a string and above it as a version, so a lexicographic
 check would refuse the newer scanner the floor exists to keep.
 
 **Enforced by:** the floor cases in `action-path-validation.test.ts`, which
-include `1.10.0` on the accepted side and `1.6.9` on the refused side, plus a
-case asserting the action never defaults to a version it would itself refuse.
+include `1.100.0` on the accepted side and `1.9.0` and `1.15.5` on the refused
+side, plus a case asserting the action never defaults to a version it would
+itself refuse.
 
 ## On a pull request, `version` may not pin BACKWARD
 
-The floor above is flag compatibility, and it is not the control for version
-choice: it admits everything at or above 1.7.0. On a same-repo `pull_request`
+The floor above is compatibility, and it is not the control for version choice:
+it admits everything at or above its own number, and that number moves only when
+the tag needs something newer from the scanner. On a same-repo `pull_request`
 event GitHub runs the workflow file from the HEAD, so `version:` is written by
 the pull request being judged. Once a second version exists, that is a bypass
 with an innocent shape -- deleting a security step reads as deleting a security
@@ -311,12 +318,13 @@ accepted whatever its rules turn out to be.
 
 Four properties, each load-bearing:
 
-- `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold different
-  numbers (`VG_MIN` is 1.7.0 and `VG_TAG_SCANNER` is 1.15.5 in `action.yml`; they
-  were equal when this entry was written, and the claim that they stay equal is
-  false) and mean different things: the floor is the oldest scanner that
-  understands this tag's flags, this is the tested scanner the tag ships. One
-  constant serving both is how raising one silently raises the other.
+- `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold the same
+  number today (both are 1.16.0 in `action.yml`, as both were 1.7.0 when this
+  entry was written; from 1.8.0 through 1.15.5 the tag scanner was ahead of a
+  floor of 1.7.0, and the claim that they stay equal is false) and mean
+  different things: the floor is the oldest scanner this tag can be run with,
+  this is the tested scanner the tag ships. One constant serving both is how
+  raising one silently raises the other.
 - The comparison is against that hardcoded constant, never against anything
   derived from an input. `inputs.version` looks identical whether a consumer
   pinned the current version or the default supplied it, so the step cannot tell
@@ -365,25 +373,28 @@ else.
   safety: a push to an UNPROTECTED feature branch runs that branch's own
   workflow file, written by the same author, with `GITHUB_BASE_REF` empty, so it
   is as author-controlled as a pull request and the rule does not cover it.
-- It costs consumers something now. The tag scanner is 1.15.5 and older
-  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3 or 1.15.4 is refused on
-  every pull request (and, per the fork bullet above, on forks too). The entry
-  once said it cost nothing; that stopped being true when 1.8.0 shipped.
+- It costs consumers something now. The tag scanner is 1.16.0 and older
+  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3, 1.15.4 or 1.15.5 is refused on
+  every pull request (and, per the fork bullet above, on forks too). With the
+  flag floor at 1.16.0 as well, each of them is refused on every other event
+  too, by the floor and with its message. The entry once said it cost nothing;
+  that stopped being true when 1.8.0 shipped.
 
 **Enforced by:** the `pinning the scanner backward on a pull request` cases in
 `action-path-validation.test.ts`. The behavioural cases drive the real step text
 with the tag-scanner constant advanced one minor version and assert the
 replacement matched, so deleting the constant turns them red; that advanced
 copy is a synthetic future, not the file as shipped. The unmodified file is
-covered by the case `refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0,
-1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2,
-1.15.3 or 1.15.4 pin on a pull request against the file as shipped`, which pins
-today's real gap between the two floors, the same-minor-lower-patch arm included
-(1.15.4 against 1.15.5).
-The case `refuses a pull request pinned to a lower patch at the same
-major.minor`, written when the shipped patch was 0 and that arm had no
-published version to refuse, drives it on a copy with the patch constant raised
-by 2, asserting the replacement matched. Plus a drift case tying
+covered by the case `refuses every published scanner older than the one this
+tag ships, on a push and on a pull request, against the file as shipped`, which
+runs 1.7.0 through 1.15.5 on both events. The two floors are one number today,
+so the flag floor answers for every one of them, no published version lands
+between the two, and the pull-request comparison itself is exercised on the
+advanced copies only. The shipped tag scanner's patch is 0, so the
+same-minor-lower-patch arm has no published version to refuse; the case
+`refuses a pull request pinned to a lower patch at the same major.minor` drives
+it on a copy with the patch constant raised by 2, asserting the replacement
+matched. Plus a drift case tying
 `VG_TAG_SCANNER_*`, the `version` input's default and
 `packages/cli/package.json` to one number, a case proving the flag floor answers
 first for a version below BOTH, and the bash 3.2 mirror in
@@ -406,7 +417,7 @@ or the other, as of 1.7.1:
 - `action.yml`, `VG_TAG_SCANNER_MAJOR/MINOR/PATCH` -- the SCANNER version again,
   as the constant the pull-request rule above compares against. It moves with
   the published packages, unlike `VG_MIN_*` next to it, which moves only when
-  this tag starts passing a newer flag
+  this tag starts passing a newer flag or relying on a newer check
 - `scripts/test-action-path-validation.sh`, `TAG_SCANNER_*` and `MIN_*` -- the
   bash 3.2 hand copy of both, which that script now checks against `action.yml`
   rather than trusting

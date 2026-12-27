@@ -64,12 +64,13 @@ correctness regression, not for a feature
 
 ## The Action's version pins
 
-The Action refuses a `version` input below the oldest scanner it can drive
-(the floor tracks the flags the tag passes), and on a `pull_request` run it
+The Action refuses a `version` input below the oldest scanner it can be run
+with (the floor tracks what the tag passes and relies on, and is 1.16.0 from
+`@v1.16.0`), and on a `pull_request` run it
 refuses a `version` below the one the tag ships, because the workflow file on
 such a run is written by the pull request being judged. The fix in both cases
 is to remove the input; the default is the right pin. See
-[GitHub Action](../GITHUB_ACTION.md), "A `version` below 1.7.0 is refused too"
+[GitHub Action](../GITHUB_ACTION.md), "A `version` below 1.16.0 is refused too"
 and "On a pull request, `version` may not pin backward".
 
 ## Support

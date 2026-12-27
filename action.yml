@@ -9,7 +9,7 @@ inputs:
   version:
     description: |
       The exact version of `@vaultcompass/vault-guard` to install, such as
-      `1.15.5`. Validated against
+      `1.16.0`. Validated against
       `^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`, and the default is
       the SCANNER version this action tag shipped with, which is not always the
       same number as the tag: an action-only release moves the tag and leaves
@@ -40,7 +40,7 @@ inputs:
       request is not the place to widen a pattern for the convenience of
       testing one.
     required: false
-    default: 1.15.5
+    default: 1.16.0
   path:
     description: |
       Path to scan, relative to the workspace root. Must be 1..256 characters
@@ -196,23 +196,33 @@ runs:
 
         # SHAPE IS NOT CAPABILITY. The check above proves the input names a
         # version; it says nothing about whether that version understands the
-        # arguments this tag is going to hand it.
+        # arguments this tag is going to hand it, or makes the checks this tag
+        # relies on.
         #
         # The whole reason the `version` input exists is to let a consumer pin a
         # scanner OTHER than the one this tag shipped with, so version skew is a
-        # SUPPORTED configuration rather than a misuse. The run step passes
-        # `--trust-base` on every pull-request run, and that flag arrived in
-        # scanner 1.7.0. Handed to anything older, Commander answers `error:
-        # unknown option '--trust-base'` and exits 1 -- the same code the scanner
-        # uses for findings -- so a stale pin was reported to the repository as
-        # secrets nobody found, from a scan that never started.
+        # SUPPORTED configuration rather than a misuse. The floor was first set
+        # by a flag. The run step passes `--trust-base` on every pull-request
+        # run, and that flag arrived in scanner 1.7.0. Handed to anything older,
+        # Commander answers `error: unknown option '--trust-base'` and exits 1
+        # -- the same code the scanner uses for findings -- so a stale pin was
+        # reported to the repository as secrets nobody found, from a scan that
+        # never started.
         #
-        # This floor is therefore a property of THE FLAGS THIS TAG PASSES, not of
-        # the tag number: raise it in the same commit that starts passing a newer
-        # flag, and name that flag in the message so the reader is not sent to
-        # the changelog to work out which two numbers disagree.
+        # It is 1.16.0 now, for a second kind of reason. A scanner from 1.7.0
+        # to 1.15.5 takes every argument this tag passes and runs to the end,
+        # but without the checks 1.16.0 added: how `--trust-base` reads the
+        # base commit, and how a baseline entry is matched. This tag is written
+        # for a scanner that makes them, so an older one is refused on every
+        # event, not only on pull requests.
+        #
+        # This floor is therefore a property of WHAT THIS TAG PASSES AND RELIES
+        # ON, not of the tag number: raise it in the same commit that starts
+        # passing a newer flag or starts relying on a newer check, and say which
+        # in the message so the reader is not sent to the changelog to work out
+        # which two numbers disagree.
         VG_MIN_MAJOR=1
-        VG_MIN_MINOR=7
+        VG_MIN_MINOR=16
         VG_MIN_PATCH=0
         VG_MIN_SCANNER="${VG_MIN_MAJOR}.${VG_MIN_MINOR}.${VG_MIN_PATCH}"
 
@@ -248,7 +258,7 @@ runs:
 
         if (( VG_TOO_OLD == 1 )); then
           printf '::error::vault-guard: this action tag needs scanner %s or newer, and the `version` input asks for %s.\n' "${VG_MIN_SCANNER}" "${VG_VERSION}"
-          printf '::error::The scan passes --trust-base on pull-request runs, and on every run when `trust-base` names an explicit ref. That flag arrived in scanner %s. An older scanner refuses it as an unknown option and exits 1, which is also its findings code, so the run would be reported as secrets found by a scan that never ran.\n' "${VG_MIN_SCANNER}"
+          printf '::error::This action tag relies on checks that arrived in scanner %s, in how --trust-base reads the base commit and in how a baseline entry is matched. An older scanner runs without them, so it is refused on every event, whatever started the run.\n' "${VG_MIN_SCANNER}"
           printf '::error::REMOVE the `version` input to take the scanner this action tag shipped with, which is the pin you want, or raise it to %s or newer. A `version` input that Dependabot does not move is a second pin in a place no automation looks.\n' "${VG_MIN_SCANNER}"
           exit 1
         fi
@@ -259,10 +269,13 @@ runs:
         # THE HOLE. On a same-repo `pull_request` event GitHub runs the workflow
         # file from the HEAD, so the `version:` input is written by the pull
         # request being judged. The floor above admits anything at or above
-        # 1.7.0, which shuts this by coincidence rather than by design: exactly
-        # one published version satisfies it today. The day a 1.8.0 scanner
-        # ships with new rules, a pull request pins 1.7.0, clears that floor,
-        # and is judged by the older rule set it chose for itself.
+        # its own number, and that number moves only when this tag needs
+        # something newer from the scanner. While the two are equal, as at
+        # 1.7.0 and again at 1.16.0, the floor shuts this by coincidence rather
+        # than by design. Once the tag ships a scanner ahead of the floor (it
+        # shipped 1.8.0 through 1.15.5 over a floor of 1.7.0), a pull request
+        # pins the older version, clears that floor, and is judged by the
+        # older rule set it chose for itself.
         #
         # This is the same class of hole as `trust-base: off`, refused by name a
         # few lines below for exactly this reason. The difference is what a
@@ -278,10 +291,12 @@ runs:
         # event where the workflow file is written by the side under judgment,
         # is refused.
         #
-        # A SEPARATE CONSTANT FROM VG_MIN_*, and they are different numbers
-        # (the floor is older than the tag scanner). They mean different things. VG_MIN_* is FLAG COMPATIBILITY: the oldest
-        # scanner that understands the arguments this tag passes, raised in the
-        # commit that starts passing a newer flag. VG_TAG_SCANNER is THE TESTED
+        # A SEPARATE CONSTANT FROM VG_MIN_*. They are the same number at
+        # 1.16.0, as they were at 1.7.0, and they come apart again with the
+        # next release that moves the tag scanner and leaves the floor. They
+        # mean different things. VG_MIN_* is COMPATIBILITY: the oldest scanner
+        # this tag can be run with, raised in the commit that starts passing a
+        # newer flag or relying on a newer check. VG_TAG_SCANNER is THE TESTED
         # SCANNER THIS TAG SHIPS, which moves with the published packages. One
         # constant serving both is how raising one silently raises the other.
         #
@@ -304,8 +319,8 @@ runs:
         # file to end in a 40-character sha, and it cannot tell prose from a
         # step.)
         VG_TAG_SCANNER_MAJOR=1
-        VG_TAG_SCANNER_MINOR=15
-        VG_TAG_SCANNER_PATCH=5
+        VG_TAG_SCANNER_MINOR=16
+        VG_TAG_SCANNER_PATCH=0
         VG_TAG_SCANNER="${VG_TAG_SCANNER_MAJOR}.${VG_TAG_SCANNER_MINOR}.${VG_TAG_SCANNER_PATCH}"
 
         # GITHUB_BASE_REF being non-empty IS the pull-request test, and it is the
