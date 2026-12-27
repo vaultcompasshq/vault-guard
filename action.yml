@@ -15,6 +15,8 @@ inputs:
       same number as the tag: an action-only release moves the tag and leaves
       the scanner where it is.
 
+      A value below `1.16.0` is refused on every event.
+
       No leading zeros, which is what that pattern buys over three plain
       `[0-9]+` groups. `01.7.0` and `1.7.00` are not semver, so npm does not
       read them as versions at all and falls back to treating the spec as a
