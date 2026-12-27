@@ -935,7 +935,7 @@ runs:
             if [[ "${ID}" == "${VG_PR_HEAD_SHA}" ]]; then HAS_HEAD=1; fi
           done
           if (( HAS_HEAD == 0 )) && ! base_git merge-base --is-ancestor "${VG_PR_HEAD_SHA}" "${HEAD_ID}" 2>/dev/null; then
-            could_not_run "the checked-out commit does not contain this pull request (its head is ${VG_PR_HEAD_SHA}). Check out the pull request's merge or head commit, with fetch-depth: 0."
+            could_not_run "the checked-out commit does not contain this pull request (its head is ${VG_PR_HEAD_SHA}). Check out the pull request's merge or head commit, with fetch-depth: 0. The path input has to name a directory in that checkout, and not one in a submodule."
           fi
         fi
         if [[ "${VG_TRUST_BASE}" == "auto" ]]; then

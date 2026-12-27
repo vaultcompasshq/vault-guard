@@ -81,9 +81,12 @@ describe('the directory of a pull-request run', () => {
       expect(r.code).toBe(2);
     }
     // A name that was no directory at the base is judged as it is.
-    const other = runFrom(root, root, ['scan', 'app2/file-link', 'app2', 'new-link', '--trust-base', base]);
-    expect(other.out).not.toContain('goes through');
-    expect(other.code).toBe(0);
+    // One at a time: scan reads one path.
+    for (const target of ['app2/file-link', 'app2', 'new-link']) {
+      const other = runFrom(root, root, ['scan', target, '--trust-base', base]);
+      expect(other.out).not.toContain('goes through');
+      expect(other.code).toBe(0);
+    }
     expect(runFrom(root, root, ['scan', '.', '--trust-base', base]).code).toBe(1);
   }, 120_000);
 
@@ -98,6 +101,20 @@ describe('the directory of a pull-request run', () => {
       expect(r.out).toContain('goes through "app", a symlink in the checkout');
       expect(r.code).toBe(2);
     }
+  }, 120_000);
+
+  it('may not name a directory that became a plain file', () => {
+    const { root, base } = repo();
+    git(root, ['mv', 'app', 'app2']);
+    write(root, 'app', 'a file now\n');
+    write(root, 'app2/leak.txt', `token = "${TOKEN}"\n`);
+    commitAll(root, 'move');
+    const r = runFrom(root, root, ['scan', 'app', '--trust-base', base]);
+    expect(r.out).toContain('was a directory at the trust base and is a file now');
+    expect(r.code).toBe(2);
+    // A file that was a file at the base is scanned as before.
+    expect(runFrom(root, root, ['scan', 'lenient/a.txt', '--trust-base', base]).code).toBe(0);
+    expect(runFrom(root, root, ['scan', '.', '--trust-base', base]).code).toBe(1);
   }, 120_000);
 
   it('may be a clone inside another checkout', () => {

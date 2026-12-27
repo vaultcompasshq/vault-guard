@@ -1027,6 +1027,14 @@ describe('action.yml "Run vault-guard", the base commit of a pull request', () =
     git(sub, 'commit', '-q', '--allow-empty', '-m', 'other');
     expectStopped(run(q), 'does not contain this pull request');
     expectStopped(run(q, { GITHUB_BASE_REF: '', VG_PR_HEAD_SHA: '' }), 'leads into a submodule');
+    // A real submodule: the commit it is at cannot contain the pull request.
+    const s = pull({ path: 'mod' });
+    const sw = s.runner.workspace;
+    renameSync(path.join(sw, 'mod'), path.join(sw, 'made-by-the-runner'));
+    git(sw, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', `file://${sw}`, 'mod');
+    git(sw, 'commit', '-qm', 'submodule');
+    const withMod = git(sw, 'rev-parse', 'HEAD');
+    expectStopped(run({ ...s, head: withMod }, { VG_EVENT_SHA: withMod }), 'and not one in a submodule');
     // The rules are only read from a base in pull-request mode.
     expect(runStepFor(p.runner, { GITHUB_BASE_REF: '' }).status).toBe(0);
   });

@@ -326,6 +326,29 @@ export async function scanCommand(
         );
         return COULD_NOT_RUN_EXIT;
       }
+      // The same for a plain file where a directory was: the files the
+      // caller named are somewhere else now, and a scan of the one file
+      // would pass over them.
+      const replaced = ((): string | null => {
+        try {
+          const now = fs.lstatSync(given);
+          if (now.isSymbolicLink() || now.isDirectory()) return null;
+          const named = relative(controls.repoRoot, pathJoin(canonicalPath(dirname(given)), basename(given)));
+          return !climbsOut(named) && !isAbsolute(named) && isDirectoryAtBase(controls, named) ? named : null;
+        } catch {
+          return null; // Not on disk: reported below, or by the scan itself.
+        }
+      })();
+      if (replaced !== null) {
+        console.error(
+          chalk.red('❌ Cannot establish the trust base:'),
+          chalk.white(
+            `the scan target ${escapePathText(target)} was a directory at the trust base and is a file now, so the change being ` +
+              'judged can decide what is scanned. Name the directory its files moved to, or scan the repository root. Nothing was scanned.',
+          ),
+        );
+        return COULD_NOT_RUN_EXIT;
+      }
       const abs = namedFileLink ? pathJoin(canonicalPath(dirname(given)), basename(given)) : canonicalPath(given);
       const rel = relative(controls.repoRoot, abs);
       if (climbsOut(rel) || isAbsolute(rel)) {

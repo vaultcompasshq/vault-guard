@@ -2437,8 +2437,10 @@ checks every part of its `path` input the same way. A symlink outside any
 repository is fine, and so is a checkout in a directory of the workspace, or one
 inside another checkout when it contains the pull request. A scan target that goes
 through a directory symlink in the checkout is exit 2 as well, and so is one that
-was a directory at the base and is a symlink now. Any other named symlink is
-judged as the link it is.
+was a directory at the base and is a symlink or a plain file now. Any other named
+symlink is judged as the link it is. A symlink below a named directory is not
+followed and is not a stop: a scan of a directory covers the files in it, not
+what a link in it points to, so a pull request is scanned from the root.
 
 **Enforced by:** `resolveTrustBase`, `resolveName` and `loadTrustedControls` in
 `packages/core/src/trust-base.ts`; `trust-base-ref.test.ts`;
