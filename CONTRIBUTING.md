@@ -19,7 +19,107 @@ Local-only notes belong in gitignored paths: `TODO.local.md`, `.local/`, `audit.
 `docs/sessions/`, `docs/plans/`.
 
 Before opening a PR, search the diff for private product names and internal paths.
-CI runs `pnpm check:private-names` (hash blocklist -- no plaintext codenames in the repo; an em dash or an en dash in a tracked file fails the same check). `pnpm lint` is ESLint and does not scan for those dashes.
+
+`pnpm check:private-names` runs `scripts/check-private-names.cjs` over every
+tracked file. It is not part of `pnpm lint`, which is ESLint and scans for none
+of this. The check fails on four things:
+
+- a token whose SHA-256 matches an entry in the blocklist. The blocklist
+  holds hashes only. The plaintext it stands for is never written down in
+  this repository: a plaintext blocklist leaks exactly the names it exists to
+  hide.
+- an absolute home-directory path that runs through a `projects` directory,
+  which is a local machine layout and has no business in a public tree.
+- any other absolute path rooted somewhere per-machine: a home directory on
+  either platform (`/Users`, `/home`), or a temporary directory
+  (`/var/folders`, `/private`). Every one of the four roots takes the same
+  rule: two or more segments under the root is a finding, one is not, so
+  naming a root in prose is fine. The path is found only when a start of
+  line, whitespace, an equals sign, a quote, an opening `[` or `(`, or a
+  colon comes before the leading slash, or when it follows the `file://` of a
+  file URL with an empty host, as in a Node stack trace. So an ordinary URL
+  path is not a finding, because its slash follows a host name or a port, but
+  a home-style path after `=`, `:`, `(` or `[` inside a URL is flagged;
+  reword it. A Markdown link to a site path that begins with one of the four
+  roots counts too; write the whole URL instead. Not found: a path whose
+  first directory or user name under the root contains `:`, `)` or `]`.
+- an em dash or an en dash. Prose and commit messages here are plain ASCII.
+
+A name written as two or three words is found from one entry, its words
+joined with nothing: an entry for `madeup` finds "Made Up", `made-up`,
+`made_up`, `madeUp` and `theMadeUpClient`. Not found: a name split across
+two lines, a name of four or more words, one whose words are joined by an
+escape (`Made%20Up`), one with other letters or digits fused to either side
+where no change of case parts them, uppercase included (`MadeUp2`,
+`madeups`, `xmadeup`, `XMadeUp`, `MADEUPX`; a capital after a lowercase
+letter or a digit does part them, so `xMadeUp` is found), a name with inner
+capitals buried in a longer camel-case identifier when the split breaks it
+into more words than a run joins (an entry for `madeupco` misses
+`theMaDeUpCoClient`), a one-word name that starts with a digit, and anything
+in a file that is not UTF-8 or ASCII text. Two ordinary words that happen to
+join into a blocked name are a finding too; reword or rename them.
+
+A tracked symbolic link is read as its target path. A tracked file that
+cannot be read (deleted in the working tree but still in the index, for
+example) is an error, exit 2: a commit would still publish it.
+
+To add a blocklist entry, hash the lowercased token with SHA-256 and paste
+the digest into `BANNED_HASHES`; for a name of two or three words, hash the
+words joined with nothing. Add it to every repository in the family
+in the same change: a blocklist that differs per repository protects the
+intersection and advertises the difference, which is the same as not
+protecting it at all.
+
+The blocklist is not a secret. Each entry is a plain SHA-256 of a short
+name, with nothing added to it, so anyone can hash a list of likely names
+and see which ones match. What the hashes do is keep the names themselves
+out of the text, so that reading or searching the repository does not show
+them. Do not count on a hash to hide a name from someone who is guessing,
+and do not write down anywhere public what an entry stands for.
+
+A commit message and a pull request description are as public as a file, and
+neither is a tracked file. Two more modes hold them to the same rules:
+
+```bash
+pnpm lint:commits                                       # commits on this branch that your origin/main does not have
+node scripts/check-private-names.cjs --commits <range>  # any git range; a single ref means all its history
+node scripts/check-private-names.cjs --text <file>      # any text file
+```
+
+`--commits` reads each commit's message and the name and address of its
+author and committer. In a finding, line 1 is the author, line 2 the
+committer, and the message starts at line 3. `pnpm lint:commits` is not part
+of `pnpm lint` or `pnpm check:private-names`. Before you push, run
+`git fetch` and then `pnpm lint:commits`, and reword a flagged commit before
+it is pushed, because a pushed commit stays readable after it is replaced.
+Branch names, tag messages and the message GitHub writes for a squash merge
+are not read by any mode.
+
+Write a pull request's title to one file and its description to another, run
+`--text` on both before you open the pull request, and pass the description
+with `gh pr create --body-file <file>`. A description is checked before it
+is posted because an edited description keeps its earlier revisions. Do not
+name a repository, an organisation or a product that is not public in
+either, whether or not the blocklist knows it: the blocklist is a net, not
+the rule.
+
+Each command exits 0 when clean and 1 on a finding. It exits 2 when its
+arguments, the range or the file cannot be read, and when a range names no
+commits, so `pnpm lint:commits` exits 2 on a branch that adds nothing to
+`origin/main`.
+
+CI runs `pnpm check:private-names` in the `lint` job, on every push to `main`
+or `develop` and every pull request into `main` or a release candidate branch,
+and again before a release is published. The guard's own tests run in the
+`test` job through `pnpm test:release-kind`. CI does not run the commit or
+text mode: those are yours to run.
+
+Two files are allowlisted from the path checks (an internal workspace path, a
+machine-specific absolute path), this one and the guard script itself, because
+both have to show example paths. The allowlist does not cover the blocked-token
+scan or the dash rule: those run on every tracked file, this one included, and a
+file's name is scanned too, since a file path is visible on a public tree
+whether or not its contents are scanned.
 
 ## Release train
 

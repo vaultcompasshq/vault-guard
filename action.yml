@@ -757,8 +757,8 @@ runs:
         # PHYSICAL, via `pwd -P`, and that is not tidiness. vault-guard resolves
         # the pull-request file set against its own process cwd, which node
         # reports resolved; bash's `cd` keeps the LOGICAL path. Hand it a
-        # logical `/var/...` scan target while its cwd reads `/private/var/...`
-        # and every file in the head tree falls outside the target by
+        # logical `/var/...` scan target while its cwd reads as that path under
+        # `/private`, and every file in the head tree falls outside the target by
         # path.relative, so the run scans ZERO files and reports a clean result
         # over nothing. Found by bench/action-install.cjs on a macOS temp
         # directory, where /var is a symlink; it would be silent on a Linux

@@ -97,7 +97,7 @@
   
   - **Path context is judged relative to a root, never on the absolute path.**
     A checkout under a directory named `docs`, `doc`, `website`, `examples`,
-    `fixtures`, `tests` or anything ending in `test` (`/home/runner/work/docs/docs`,
+    `fixtures`, `tests` or anything ending in `test` (`/srv/work/docs/docs`,
     `/tmp/loadtest/repo`) used to downgrade PEM private keys and other
     low-precision findings to `low` and exit 0 when the scan target was absolute,
     the scan ran from an ancestor directory, the target was a file, or the run was

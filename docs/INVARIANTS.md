@@ -149,8 +149,8 @@ The run step starts in the runner temp, so the scan root is built from
 It is then resolved with `pwd -P` before being handed over, because vault-guard
 anchors a directory scan at its own process cwd: node reports that cwd with
 symlinks resolved, while bash's `cd` keeps the logical path. Hand the scanner a
-logical `/var/...` target while its cwd reads `/private/var/...` and every file
-in the head tree falls outside the target by `path.relative`, so the run scans
+logical `/var/...` target while its cwd reads as that path under `/private`, and
+every file in the head tree falls outside the target by `path.relative`, so the run scans
 **zero files and reports a clean result over nothing**. That is a green check
 that scanned nothing, which is the worst failure shape a gate has.
 
@@ -524,10 +524,11 @@ Test, documentation and locale context (`docs`, `doc`, `website`, `tests`,
 `examples`, `fixtures`, anything ending in `test`, `*.md`) lowers a finding's
 severity. The Action scans an absolute `SCAN_ROOT` and `--staged` hands the
 scanner absolute paths, so a checkout that lives under a directory called
-`docs` (`/home/runner/work/docs/docs`) or `loadtest` (`/tmp/loadtest/repo`)
-made every file in it a docs or test file, and a vendor-shaped key or a PEM
-private key in `src/config.ts` was downgraded to `low` and exited 0. Scanning
-`.` did not show it, which is why it survived.
+`docs` (a GitHub runner checks a repository of that name out at `work/docs/docs`
+under its home directory) or `loadtest` (`/tmp/loadtest/repo`) made every file
+in it a docs or test file, and a vendor-shaped key or a PEM private key in
+`src/config.ts` was downgraded to `low` and exited 0. Scanning `.` did not show
+it, which is why it survived.
 
 **The rule:** context is judged on the file's path relative to a root, and the
 root is, for one scan target, the git work tree containing the target
@@ -741,6 +742,32 @@ certificate block that follows a mention, a hex dump), is
 `pem-body-corpus.test.ts` (core). A change to the heuristic has to keep both
 halves green. A documentation line that is itself a lone 40+ character
 mixed-case base64-looking token right after a header counts as a body.
+
+**The explicit-parameter check reads shape only, by decision** (issue 313). A
+body folded under 40 columns that repeats itself is declined as filler, except
+an EC key written with explicit curve parameters, whose public constants repeat
+(`isExplicitEcKey`, `packages/core/src/utils/pem-structure.ts`). That exception
+asks for the DER shape of such a key and a private scalar that is not filler. It
+does not compare the field OID, the curve, the base point or the order with any
+real curve, so a body of the right shape with any field OID, an empty curve
+SEQUENCE, or a base point and an order of one byte is reported, as the 40-column
+rule reports it at 64 columns. Asking for one of the two X9.62 field OIDs would
+stop reporting bodies that are reported today, so it is not asked for. What the
+exception does not cover keeps its decline: a named-curve key, a `[0]` or an
+algorithm parameter that is not an `ECParameters` SEQUENCE, a PKCS8 key whose
+inner key is not SEC1, and a scalar shorter than 16 bytes or with fewer than
+half its bytes distinct.
+
+Known limit: the 16-byte minimum also covers real keys on the two WTLS curves
+of 112 and 113 bits, whose scalars are 14 bytes (wtls1) and 15 (wtls8). With
+explicit parameters such a key is reported at 40 columns and wider and not
+under 40.
+
+**Enforced by:** `pem-body-ec-shape.test.ts` (core): `issue 313: the 6-gram
+waiver is for explicit curve parameters only`, `issue 313: the parameter check
+reads shape only, so a body of the right shape is reported`, `issue 313: known
+limit, an explicit-parameter key on a 112 or 113 bit curve`, and `issue 313: 1 MB
+of bodies that reach the explicit-parameter check is scanned in seconds`.
 
 **Enforced by:** `packages/core/src/utils/path-downgrade-ids.ts` no longer
 exports a docs vendor set and defines `LOCALE_PATH_DOWNGRADE_IDS`, the

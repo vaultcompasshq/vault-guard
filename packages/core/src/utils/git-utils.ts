@@ -32,7 +32,7 @@ const FORCED_GIT_CONFIG = ['-c', 'diff.relative=false', '-c', 'core.quotePath=fa
  * Resolve symlinks in a directory path, falling back to the input when it
  * cannot be resolved. Git reports the physical worktree root, so a caller
  * that passes a symlinked path (`/var/folders/...` on macOS, where the real
- * directory is `/private/var/folders/...`) would otherwise produce a bogus
+ * directory is the same path under `/private`) would otherwise produce a bogus
  * `path.relative` against it.
  */
 function canonicalDir(dir: string): string {

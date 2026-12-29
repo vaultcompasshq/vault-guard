@@ -139,8 +139,8 @@ for the target's directory, not for the cwd. `<target>` is passed
 root-relative with a `:(literal)` prefix, so a path is never read as a magic
 pathspec. The target and the toplevel are both canonicalised with
 `realpath` before `path.relative`. git reports the physical toplevel, so a
-target reached through a symlink (macOS `/var/folders` against
-`/private/var/folders`) would otherwise relativise to a bogus `../` path;
+target reached through a symlink (macOS `/var/folders`, which
+is physically under `/private`) would otherwise relativise to a bogus `../` path;
 `canonicalDir` at `git-utils.ts:31-35` documents the same bug.
 
 `ls-files --cached` lists a conflicted path once per stage during a merge,

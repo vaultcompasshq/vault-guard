@@ -82,7 +82,7 @@ const COULD_NOT_RUN_EXIT = 2;
 
 /**
  * Symlinks resolved, falling back to the input when they cannot be. The
- * worktree root git reports is physical (`/private/var/...` on macOS, where
+ * worktree root git reports is physical (`/private/var` on macOS, where
  * `/var` is a link), so a target compared against it unresolved reads as
  * outside a repository it is plainly inside.
  */
