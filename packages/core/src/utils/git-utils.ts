@@ -1,9 +1,9 @@
-import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { GitError } from '../errors';
 import { refuseCommittedRepository } from './committed-repository';
 import { NO_BARE_DISCOVERY } from './git-env';
+import { execGitSync } from './git-exec';
 import { decodeTextBuffer } from './text-decode';
 import { FileTooLargeError, MAX_SCAN_FILE_BYTES } from './scan-file';
 import { PathListingError, decodeListing, escapePathText } from './git-paths';
@@ -82,7 +82,7 @@ export function getGitWorkTreeRoot(cwd: string = process.cwd(), env?: NodeJS.Pro
   const args = [...FORCED_GIT_CONFIG, 'rev-parse', '--show-toplevel'];
   let out: string;
   try {
-    out = execFileSync('git', args, {
+    out = execGitSync(args, {
       cwd,
       ...(env !== undefined ? { env } : {}),
       encoding: 'utf-8',
@@ -220,7 +220,7 @@ export function getGitStagedEntries(cwd: string = process.cwd()): StagedEntry[] 
   let out: Buffer;
   try {
     // Bytes, decoded below only once known to be valid UTF-8.
-    out = execFileSync('git', args, {
+    out = execGitSync(args, {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 512 * 1024 * 1024,
@@ -317,7 +317,7 @@ export function readGitIndexBytes(cwd: string, filePath: string): Buffer {
   const lsArgs = [...FORCED_GIT_CONFIG, 'ls-files', '-s', '-z', '--', rootRelative];
   let lsOut: string;
   try {
-    lsOut = execFileSync('git', lsArgs, {
+    lsOut = execGitSync(lsArgs, {
       cwd: root,
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -342,7 +342,7 @@ export function readGitIndexBytes(cwd: string, filePath: string): Buffer {
 
   const catArgs = [...FORCED_GIT_CONFIG, 'cat-file', 'blob', blobId];
   try {
-    return execFileSync('git', catArgs, {
+    return execGitSync(catArgs, {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
       // The raw blob size, the same limit directory mode applies to bytes on
@@ -372,7 +372,7 @@ export function readGitIndexBytes(cwd: string, filePath: string): Buffer {
  */
 function stagedBlobSize(root: string, blobId: string): number {
   try {
-    const out = execFileSync('git', [...FORCED_GIT_CONFIG, 'cat-file', '-s', blobId], {
+    const out = execGitSync([...FORCED_GIT_CONFIG, 'cat-file', '-s', blobId], {
       cwd: root,
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -387,7 +387,7 @@ function stagedBlobSize(root: string, blobId: string): number {
 /** True when `cwd` is inside a work tree with a `.git` directory or file. */
 export function isInsideGitWorkTree(cwd: string = process.cwd()): boolean {
   try {
-    execFileSync('git', [...FORCED_GIT_CONFIG, 'rev-parse', '--is-inside-work-tree'], {
+    execGitSync([...FORCED_GIT_CONFIG, 'rev-parse', '--is-inside-work-tree'], {
       cwd,
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],

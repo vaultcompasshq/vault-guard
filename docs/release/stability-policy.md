@@ -48,9 +48,11 @@ correctness regression, not for a feature
 - **Baseline files.** The formats `.vault-guard.baseline.json` is written in
   (`vg-fp-v3` content fingerprints, `vg-fd-v2` file digests). A format is
   replaced with a compatibility window stated in the release that introduces
-  the new one: 1.15.0 reads the older forms throughout 1.15.x and drops them no
-  earlier than 1.16.0, and the run says so with a `Baseline outdated:` line and
-  a `baseline.outdated` diagnostic.
+  the new one. The older forms, which 1.15.0 said it would read throughout
+  1.15.x, are read throughout 1.16.x and dropped no earlier than 1.17.0, and
+  the run says so with a `Baseline outdated:` line and a `baseline.outdated`
+  diagnostic. Since 1.16.0 an entry written without a `line_digest` applies
+  only where the matched text is a complete token on its line.
 - **Action inputs and outputs.** The inputs and outputs declared in
   `action.yml`, as described in [GitHub Action](../GITHUB_ACTION.md).
 

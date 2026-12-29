@@ -53,9 +53,17 @@ function refreshDocument(doc: vscode.TextDocument): void {
   collection.set(doc.uri, diags);
 }
 
-function updateStatusBar(item: vscode.StatusBarItem): void {
+function updateStatusBar(item: vscode.StatusBarItem, extensionPath: string): void {
   const exe = vscode.workspace.getConfiguration('vaultGuard').get<string>('executable', 'vault-guard');
-  const out = spawnSync(exe, ['statusline', '--json'], { encoding: 'utf8', timeout: 2500 });
+  // Windows looks for a program named without a path in the working directory
+  // before PATH, so this runs in the extension's own directory, never in an
+  // open workspace. The variable turns that search off for what it starts.
+  const out = spawnSync(exe, ['statusline', '--json'], {
+    cwd: extensionPath,
+    env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
+    encoding: 'utf8',
+    timeout: 2500,
+  });
   if (out.error || out.status !== 0) {
     item.text = '$(shield) vault-guard';
     item.tooltip = out.stderr?.trim() || out.error?.message || 'vault-guard statusline failed';
@@ -99,8 +107,8 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   status.name = 'Vault Guard';
-  updateStatusBar(status);
-  const handle = setInterval(() => updateStatusBar(status), 30_000);
+  updateStatusBar(status, context.extensionPath);
+  const handle = setInterval(() => updateStatusBar(status, context.extensionPath), 30_000);
   context.subscriptions.push(status);
   context.subscriptions.push({ dispose: () => clearInterval(handle) });
 

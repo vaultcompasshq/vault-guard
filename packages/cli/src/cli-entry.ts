@@ -2,6 +2,11 @@
 
 import { buildCli, handleFatalError } from './cli';
 
+// The scanned repository is the working directory, and Windows looks there
+// before PATH for a program named without a path. Core starts git by absolute
+// path; this turns that search off for the whole process as well.
+if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const nodeMajor = Number(process.versions.node.split('.')[0]);
 if (nodeMajor < 22) {
   console.warn(

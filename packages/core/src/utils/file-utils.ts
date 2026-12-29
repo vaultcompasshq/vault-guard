@@ -1,4 +1,3 @@
-import { spawnSync } from 'child_process';
 import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
 import ignore from 'ignore';
@@ -8,6 +7,7 @@ import { GitError } from '../errors';
 import { inspectWorktree, wantsWorktreeCopy, type TrackedEntry } from './content-source';
 import { refuseCommittedRepository } from './committed-repository';
 import { GIT_PINS, fileSetGitEnv } from './git-env';
+import { spawnGitSync } from './git-exec';
 import { climbsOut } from './dot-dot';
 import { PathListingError, decodeDirEntryName, decodeListing, escapePathText } from './git-paths';
 
@@ -793,7 +793,7 @@ function runFileSetGit(cwd: string, args: string[], bus?: DiagnosticBus): string
   // Read as bytes and decoded only once known to be valid UTF-8
   // (utils/git-paths.ts): these listings are the file set, and a path that
   // decodes with a replaced character could not be told from another.
-  const r = spawnSync('git', argv, {
+  const r = spawnGitSync(argv, {
     cwd,
     env: fileSetGitEnv(),
     stdio: ['ignore', 'pipe', 'pipe'],

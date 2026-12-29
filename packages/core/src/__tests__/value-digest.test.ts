@@ -36,7 +36,7 @@ import {
  * CodeQL js/insufficient-password-hash (alert 20): the published content
  * fingerprint is a memory-hard KDF of the value (vg-fp-v3), the in-process
  * digest is a per-process HMAC, and a v2 baseline entry still matches
- * throughout 1.15.x (dropped no earlier than 1.16.0).
+ * throughout 1.16.x (dropped no earlier than 1.17.0).
  */
 
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -126,7 +126,7 @@ describe('in-process value digest (per-process HMAC)', () => {
   });
 });
 
-describe('a v2 baseline entry still matches, throughout 1.15.x', () => {
+describe('a v2 baseline entry still matches, throughout 1.16.x', () => {
   const root = path.resolve('/repo');
   const file = path.join(root, 'config', 'db.env');
   const match: SecretMatch = {
@@ -182,9 +182,9 @@ describe('a v2 baseline entry still matches, throughout 1.15.x', () => {
     expect(BASELINE_OUTDATED_DETAIL).toContain('vault-guard baseline --write');
   });
 
-  it('the notice gives the compatibility window: throughout 1.15.x, dropped no earlier than 1.16.0', () => {
+  it('the notice gives the compatibility window: throughout 1.16.x, dropped no earlier than 1.17.0', () => {
     expect(BASELINE_OUTDATED_DETAIL).toContain(
-      'Entries in that format are honoured throughout 1.15.x and dropped no earlier than 1.16.0.',
+      'Entries in that format are honoured throughout 1.16.x and dropped no earlier than 1.17.0.',
     );
     expect(BASELINE_OUTDATED_DETAIL).not.toMatch(/next minor/i);
   });

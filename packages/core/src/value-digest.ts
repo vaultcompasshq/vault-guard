@@ -326,8 +326,8 @@ export function fileDigestV2(relPath: string, bytes: Buffer): string {
  * The `file_digest` 1.14.0 and earlier wrote: SHA-256 over the file's raw
  * bytes. Read-side compatibility only, like {@link legacyContentFingerprintV2}:
  * the baseline reader computes it in-process to keep matching an entry an
- * older release wrote, for the same window as `vg-fp-v2`: throughout 1.15.x,
- * dropped no earlier than 1.16.0. Nothing writes it out, and no new output
+ * older release wrote, for the same window as `vg-fp-v2`: throughout 1.16.x,
+ * dropped no earlier than 1.17.0. Nothing writes it out, and no new output
  * may. Remove it, with its callers, when the `vg-fp-v2` path is removed.
  */
 export function legacyFileDigestSha256(bytes: Buffer): string {
@@ -527,9 +527,9 @@ export class ContentKeyRun {
  * The 1.x content fingerprint, `sha256("vg-fp-v2" NUL relpath NUL rule NUL
  * sha256(raw match))`. Read-side compatibility only: the baseline reader
  * computes it in-process to keep matching an entry an older release wrote,
- * throughout 1.15.x. Nothing writes it out, and no new output may: it is
+ * throughout 1.16.x. Nothing writes it out, and no new output may: it is
  * the form that lets a low-entropy value be guessed at hash speed.
- * Remove it, with its callers, no earlier than 1.16.0.
+ * Remove it, with its callers, no earlier than 1.17.0.
  */
 export function legacyContentFingerprintV2(relPath: string, rule: string, raw: string): string {
   const valueSha = createHash('sha256').update(raw, 'utf8').digest('hex');

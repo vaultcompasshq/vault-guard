@@ -1,4 +1,3 @@
-import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -15,6 +14,7 @@ import {
   isLfsPointer,
   type BinaryFamily,
 } from './binary-type';
+import { spawnGitSync } from './git-exec';
 import { applyPathAwareSeverity } from './path-severity';
 import { defaultScanClock, timeSpan, type ClockMeasure, type ScanClock } from './scan-clock';
 import { MAX_SCAN_FILE_BYTES } from './scan-file';
@@ -93,7 +93,7 @@ export function runContentGit(
   // Read as bytes: the output carries paths, and it is decoded only once it is
   // known to be valid UTF-8 (utils/git-paths.ts). A path that is not stops the
   // run here, before any parser below keys a map by a replaced character.
-  const r = spawnSync('git', argv, {
+  const r = spawnGitSync(argv, {
     cwd,
     env,
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],

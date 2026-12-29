@@ -1,6 +1,5 @@
 import path from 'path';
 import fs from 'fs';
-import { execFileSync } from 'child_process';
 import {
   SecretScanner,
   getFilesToScan,
@@ -27,6 +26,7 @@ import {
   NO_BARE_DISCOVERY,
   cleanGitEnv,
   refuseCommittedRepository,
+  execGitSync,
   binaryCandidate,
   confirmsBinary,
   SNIFF_BYTES,
@@ -171,7 +171,7 @@ export function resolveContextRoot(target: string, cwd = process.cwd()): string 
     // GIT_WORK_TREE must not move the root context is judged against. A
     // `--staged` run passes its own pathRoot and never reaches this.
     refuseCommittedRepository(dir, cleanGitEnv());
-    const top = execFileSync('git', [...NO_BARE_DISCOVERY, 'rev-parse', '--show-toplevel'], {
+    const top = execGitSync([...NO_BARE_DISCOVERY, 'rev-parse', '--show-toplevel'], {
       cwd: dir,
       env: cleanGitEnv(),
       encoding: 'utf-8',

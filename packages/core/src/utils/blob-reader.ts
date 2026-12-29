@@ -1,7 +1,8 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'child_process';
+import type { ChildProcessWithoutNullStreams } from 'child_process';
 
 import { GitError } from '../errors';
 import { GIT_PINS } from './git-env';
+import { spawnGit, spawnGitSync } from './git-exec';
 
 /**
  * Reads git blobs by OBJECT ID ONLY, through at most two long-lived
@@ -53,7 +54,7 @@ export function batchCheckBlobs(
   const out = new Map<string, BlobCheck>();
   if (unique.length === 0) return out;
   const argv = [...BATCH_ARGS, '--batch-check'];
-  const r = spawnSync('git', argv, {
+  const r = spawnGitSync(argv, {
     cwd: repoTop,
     env,
     input: unique.map(o => `${o}\n`).join(''),
@@ -280,7 +281,7 @@ export class BlobBatchReader {
   private start(): ChildProcessWithoutNullStreams {
     if (this.proc) return this.proc;
     this.spawned++;
-    const proc = spawn('git', this.argv, {
+    const proc = spawnGit(this.argv, {
       cwd: this.repoTop,
       env: this.env,
       stdio: ['pipe', 'pipe', 'pipe'],
