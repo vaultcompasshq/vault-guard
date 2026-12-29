@@ -1,4 +1,5 @@
 import { mergeCopies } from '../content-source';
+import { MATCH_LINE, MatchLine } from '../../value-digest';
 import type { SecretMatch } from '../../types';
 
 /**
@@ -52,6 +53,21 @@ describe('U14: mergeCopies keeps the higher-severity copy', () => {
     expect(out.map(x => [x.severity, x.source, x.line])).toEqual([
       ['critical', 'index', 1],
       ['critical', 'worktree', 3],
+    ]);
+  });
+
+  it('a repeated value pairs on equal lines first, then lowest severity first, and each copy once', () => {
+    const on = (line: number) => ({ line, [MATCH_LINE]: new MatchLine(`line ${line}`, true) });
+    const out = mergeCopies(
+      [[m('high', 'index', on(1)), m('low', 'index', on(2)), m('high', 'index', on(3)), m('low', 'index', on(4))]],
+      // Line 4 takes its own line. Line 8 takes the low copy still open (2), 9 the earlier high one (1).
+      [m('critical', 'worktree', on(8)), m('low', 'worktree', on(4)), m('critical', 'worktree', on(9))],
+    );
+    expect(out.map(x => [x.severity, x.source, x.line])).toEqual([
+      ['critical', 'worktree', 9],
+      ['critical', 'worktree', 8],
+      ['high', 'index', 3],
+      ['low', 'index', 4],
     ]);
   });
 

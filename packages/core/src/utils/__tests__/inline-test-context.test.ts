@@ -235,6 +235,32 @@ describe('findInlineTestRegions for Rust', () => {
     expect(findInlineTestRegions(src, 'src/client.rs')).toHaveLength(0);
   });
 
+  it('judges every attribute of a stack by the item under the whole stack', () => {
+    const src = [
+      '#[cfg(test)]',
+      '#[allow(dead_code)]',
+      '',
+      '#[cfg(test)]',
+      'struct Fixture;',
+      'const FIRST: &str = "a";',
+      '#[cfg(test)]',
+      '',
+      '#[cfg(test)]',
+      'mod tests {',
+      '    const IN_REGION: &str = "b";',
+      '}',
+      'struct Real;',
+      '#[cfg(test)]',
+      '#[cfg(test)]',
+      '',
+    ].join('\n');
+    // The first stack is over a struct and the last over nothing: one region,
+    // from the first attribute of the middle stack to the item after it.
+    expect(findInlineTestRegions(src, 'src/client.rs')).toEqual([
+      { start: at(src, '#[cfg(test)]\n\n#[cfg(test)]\nmod'), end: at(src, 'struct Real') },
+    ]);
+  });
+
   it('returns nothing for a language with no registered finder', () => {
     const src = ['#[cfg(test)]', 'mod tests {', '    const F: &str = "a";', '}'].join('\n');
     expect(findInlineTestRegions(src, 'src/client.ts')).toHaveLength(0);

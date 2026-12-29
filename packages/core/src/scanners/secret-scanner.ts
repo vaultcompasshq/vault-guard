@@ -3,6 +3,7 @@ import { boundLineSha, lineFields, valueFields } from '../value-digest';
 import { SecretMatch, type ContentDemotion } from '../types';
 import {
   GROUP_MIN,
+  LineFields,
   RunIndex,
   dataShape,
   encodedPayloadDemotion,
@@ -17,8 +18,9 @@ import { applyPathAwareSeverity } from '../utils/path-severity';
 import { contextPathFor } from '../utils/path-parts';
 import { decodeTextBuffer } from '../utils/text-decode';
 import { LOW_PRECISION_PATH_DOWNGRADE_IDS } from '../utils/path-downgrade-ids';
-import { findInlineTestRegions, isInsideInlineTestRegion } from '../utils/inline-test-context';
-import { shouldSuppressDocContextMatch, isInsidePythonTripleQuoted } from '../utils/doc-context';
+import { findInlineTestRegions } from '../utils/inline-test-context';
+import { lineNamesSearchConfig, pythonTripleQuotedRegions, shouldSuppressDocContextMatch } from '../utils/doc-context';
+import { isInsideSortedRanges, overlapTest, type OffsetRange } from '../utils/offset-ranges';
 import {
   validateRegexLength,
   validateRegexSafety,
@@ -654,6 +656,25 @@ export class SecretScanner {
       });
     }
 
+    // Facts about the whole file, or a whole line of it, that a check below
+    // needs for every match. One line can hold every match in the file, so
+    // each fact is worked out when first needed and kept: working it out per
+    // match makes the scan quadratic in the file's size.
+    let tripleQuoted: OffsetRange[] | undefined;
+    const inTripleQuotes = (offset: number): boolean =>
+      isInsideSortedRanges((tripleQuoted ??= pythonTripleQuotedRegions(content)), offset);
+    let contextPath: string | undefined;
+    let searchConfigLine = 0;
+    let searchConfigAnswer = false;
+    const namesSearchConfig = (line: number, text: string): boolean => {
+      // The last line only: a rule's matches come in order.
+      if (line !== searchConfigLine) {
+        searchConfigAnswer = lineNamesSearchConfig(text);
+        searchConfigLine = line;
+      }
+      return searchConfigAnswer;
+    };
+
     for (const [type, entry] of patternsForRun) {
       const { regex, severity, minEntropy, aggressivePlaceholder, connectionString, valueBearing } =
         entry;
@@ -708,7 +729,7 @@ export class SecretScanner {
         if (
           GENERIC_ASSIGNMENT_IDS.has(type) &&
           opts?.filePath?.endsWith('.py') &&
-          isInsidePythonTripleQuoted(content, match.index)
+          inTripleQuotes(match.index)
         ) {
           continue;
         }
@@ -777,10 +798,11 @@ export class SecretScanner {
           opts?.filePath &&
           shouldSuppressDocContextMatch(
             type,
-            contextPathFor(opts.filePath, opts.pathRoot),
+            (contextPath ??= contextPathFor(opts.filePath, opts.pathRoot)),
             rawValue,
             fullMatch,
             lineContent,
+            text => namesSearchConfig(line, text),
           )
         ) {
           continue;
@@ -989,8 +1011,8 @@ export class SecretScanner {
 
     // Restored matches get the in-file test step they would have had if kept.
     const restored = this.applyInlineTestSeverity(restore, content, filePath);
-    const overlapsKept = (r: SecretMatch): boolean =>
-      notDemoted.some(k => r.offset < k.offset + k.matchLength && k.offset < r.offset + r.matchLength);
+    // `matches` is dedupe's output, so `notDemoted` is in offset order.
+    const overlapsKept = overlapTest(notDemoted);
     const survivors = this.deduplicateMatches(restored).filter(r => !overlapsKept(r));
     if (survivors.length === 0) return out;
     return [...out, ...survivors].sort((a, b) => a.offset - b.offset || a.line - b.line);
@@ -1013,8 +1035,9 @@ export class SecretScanner {
     if (!enough) return matches;
     const shape = dataShape(content);
     if (!hasSlots(shape)) return matches;
+    const lineFields = new LineFields();
     return matches.map(m => {
-      const slot = groupSlot(shape, content, m);
+      const slot = groupSlot(shape, content, m, lineFields);
       return slot === undefined ? m : { ...m, groupSlot: slot };
     });
   }
@@ -1040,7 +1063,7 @@ export class SecretScanner {
       if (
         m.severity !== 'low' &&
         LOW_PRECISION_PATH_DOWNGRADE_IDS.has(m.type) &&
-        isInsideInlineTestRegion(regions, m.offset)
+        isInsideSortedRanges(regions, m.offset)
       ) {
         return { ...m, severity: 'low' as const };
       }

@@ -1428,6 +1428,41 @@ each match's rule, line, offset, length and value digest, and from 1.12.0 its
 severity and demotion reason (CLI `data-file-retime.test.ts`, `A23: a
 re-timed copy keeps its demotion`).
 
+## A scan is linear in file size for these shapes
+
+**The rule:** no step the scanner repeats for each match reads the whole line,
+the whole file, or a list that grows with the file. One line, or one file, can
+hold every match, so such a step makes the scan quadratic. A fact about a line
+or a file is worked out once, when a match first needs it, and looked up after
+that. The shapes this is held to: many matches on one line of a documentation
+file; many matches in a Python file, with and without triple-quoted strings;
+a long stack of test attributes in a Rust file; many matches in one field of a
+delimited table; and one value repeated on many lines that differ between two
+copies of a file. The budget above cannot stand in for this: it is read after
+the scan returns, and pairing two copies is outside it.
+
+**Enforced by:** `pythonTripleQuotedRegions` and the `namesSearchConfig`
+argument in `packages/core/src/utils/doc-context.ts`;
+`packages/core/src/utils/offset-ranges.ts`; `LineFields` in
+`packages/core/src/utils/data-shape.ts`; the Rust finder in
+`packages/core/src/utils/inline-test-context.ts`; `OpenCopies` in
+`packages/core/src/utils/content-source.ts`. Timing:
+`per-match-cost-timing.test.ts`, one case per shape. The regexes have their
+own, `redos-timing.test.ts`. Answers: `offset-ranges.test.ts`,
+`doc-context.test.ts` (`pythonTripleQuotedRegions`, `the search-config words
+on a line`), `data-shape.test.ts` (`gives the same slots with one LineFields
+for the copy as with a fresh one per match`), `inline-test-context.test.ts`
+(`judges every attribute of a stack by the item under the whole stack`),
+`merge-copies.test.ts` (`a repeated value pairs on equal lines first, then
+lowest severity first, and each copy once`).
+
+**Known limits.** The two lookups in `offset-ranges.ts` replaced walks that
+were too cheap to time at a reasonable size, so tests hold their answers and
+not their cost. An `extra_patterns` regex is the user's own and can be
+slow on its own account. Matching findings against a baseline that holds one
+value many times still compares every entry of that value with every finding
+of it.
+
 ## A content demotion lowers a finding, never removes it, and says why
 
 The rule: a match is lowered to low only when every character of it is in

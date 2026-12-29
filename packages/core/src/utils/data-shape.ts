@@ -454,14 +454,52 @@ export function hasSlots(shape: DataShape): boolean {
 }
 
 /**
+ * The field spans of the line last asked about. Splitting a line reads all of
+ * it, and one line can hold every match in a file, so the split is kept while
+ * the matches stay on that line. One line only: matches arrive in offset
+ * order, and a table's spans together can outweigh its text.
+ */
+export class LineFields {
+  private line = -1;
+  private readonly starts: number[] = [];
+  private readonly ends: number[] = [];
+
+  /** The 0-based field of line `i`, whose text is `[s, e)`, that holds all of `[from, to)`, or -1. */
+  columnOf(text: string, i: number, s: number, e: number, delim: number, from: number, to: number): number {
+    if (this.line !== i) {
+      this.line = i;
+      this.starts.length = 0;
+      this.ends.length = 0;
+      splitFields(text, s, e, delim, (fs, fe) => {
+        this.starts.push(fs);
+        this.ends.push(fe);
+      });
+    }
+    // Fields are in order and a delimiter apart, so only the last one that
+    // starts at or before `from` can hold it.
+    let lo = 0;
+    let hi = this.starts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.starts[mid] <= from) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && to <= this.ends[lo - 1] ? lo - 1 : -1;
+  }
+}
+
+/**
  * Section 5.2: the slot of one match. A match that lies entirely within one
  * field of a regular line is in that field's column; otherwise a match on a
- * long line is in `long-line`; otherwise it has no slot.
+ * long line is in `long-line`; otherwise it has no slot. For many matches of
+ * one copy, pass one {@link LineFields} for that shape and text, and the
+ * matches in offset order.
  */
 export function groupSlot(
   shape: DataShape,
   text: string,
   match: { offset: number; matchLength: number; line: number },
+  lineFields: LineFields = new LineFields(),
 ): GroupSlot | undefined {
   const i = match.line - 1;
   if (i < 0 || i >= shape.lineStarts.length) return undefined;
@@ -472,12 +510,7 @@ export function groupSlot(
   if (mStart < s || mEnd > e) return undefined;
   const d = shape.delimited;
   if (d && d.regular[i] === 1) {
-    let column = -1;
-    let index = 0;
-    splitFields(text, s, e, d.delimiter.charCodeAt(0), (fs, fe) => {
-      if (column < 0 && mStart >= fs && mEnd <= fe) column = index;
-      index++;
-    });
+    const column = lineFields.columnOf(text, i, s, e, d.delimiter.charCodeAt(0), mStart, mEnd);
     if (column >= 0) return { basis: 'column', delimiter: d.delimiter, column };
   }
   if (shape.longLines.has(match.line)) return { basis: 'long-line' };

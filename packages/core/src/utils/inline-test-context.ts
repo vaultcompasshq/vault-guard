@@ -49,7 +49,7 @@ export interface InlineTestRegion {
 export interface InlineTestRegionFinder {
   /** Lower-case file extensions (with the dot) this finder claims. */
   readonly extensions: readonly string[];
-  /** Locate every in-file test region, in ascending offset order. */
+  /** Locate every in-file test region, in ascending offset order. Regions must not overlap. */
   find(content: string): InlineTestRegion[];
 }
 
@@ -204,6 +204,11 @@ const rustFinder: InlineTestRegionFinder = {
 
     const regions: InlineTestRegion[] = [];
     let open: number | null = null;
+    // The last line found, by the search below, to end a stack of attributes
+    // and blank lines without being a mod/fn. Every attribute above it in that
+    // stack has the same answer, so a long stack is read once, not once per
+    // attribute in it.
+    let notTestItemAt = -1;
     let i = 0;
 
     while (i < lines.length) {
@@ -218,6 +223,10 @@ const rustFinder: InlineTestRegionFinder = {
       const cfgKind = classifyRustCfgAttribute(line);
 
       if (cfgKind === 'test') {
+        if (i < notTestItemAt) {
+          i++;
+          continue;
+        }
         // Find the item this attribute (and any stacked below it) introduces.
         let j = i + 1;
         while (j < lines.length && (lines[j].trim() === '' || RUST_ATTRIBUTE.test(lines[j]))) {
@@ -230,6 +239,7 @@ const rustFinder: InlineTestRegionFinder = {
           continue;
         }
         // Attribute on something other than a mod/fn: not a test module.
+        notTestItemAt = j;
         i++;
         continue;
       }
@@ -282,7 +292,11 @@ export function findInlineTestRegions(
   return finder.find(content);
 }
 
-/** True when `offset` falls inside any of `regions`. */
+/**
+ * True when `offset` falls inside any of `regions`, in whatever order they
+ * are. The scanner, which asks once per match, uses `isInsideSortedRanges` on
+ * the finder's ascending output instead.
+ */
 export function isInsideInlineTestRegion(
   regions: readonly InlineTestRegion[],
   offset: number,

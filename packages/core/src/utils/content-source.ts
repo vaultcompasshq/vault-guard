@@ -683,50 +683,92 @@ const identityKey = (m: SecretMatch): string =>
  */
 export function mergeCopies(blobSides: SecretMatch[][], disk: SecretMatch[]): SecretMatch[] {
   const blob: SecretMatch[] = [];
-  // For each value key, the positions in `blob` not yet paired with a later copy.
-  const open = new Map<string, number[]>();
-  const rank = (m: SecretMatch): number => MERGE_SEVERITY_RANK[m.severity];
   /** Pair `m` with an open earlier copy: true when one existed (then `m` is merged into it). */
-  const pair = (m: SecretMatch, from: Map<string, number[]>, onEqualLine: boolean): boolean => {
+  const pair = (m: SecretMatch, open: OpenCopies, onEqualLine: boolean): boolean => {
     if (m.valueDigest === undefined) return false;
-    const list = from.get(valueKey(m)) ?? [];
-    // The lowest-severity open copy first, so a higher copy is never wasted on a critical one.
-    let at = -1;
-    for (let j = 0; j < list.length; j++) {
-      if (onEqualLine && !sameLine(m, blob[list[j]])) continue;
-      if (at === -1 || rank(blob[list[j]]) < rank(blob[list[at]])) at = j;
-    }
-    if (at === -1) return false;
-    const pos = list[at];
-    list.splice(at, 1);
+    const pos = open.take(m, onEqualLine);
+    if (pos === undefined) return false;
     const earlier = blob[pos];
-    blob[pos] = rank(m) > rank(earlier) ? mergedFinding(m, earlier) : mergedFinding(earlier, m);
+    blob[pos] = mergeRank(m) > mergeRank(earlier) ? mergedFinding(m, earlier) : mergedFinding(earlier, m);
     return true;
   };
-  /** The matches of `side` that no open copy took, in order. */
-  const unpaired = (side: SecretMatch[], from: Map<string, number[]>): SecretMatch[] => {
-    const rest = new Set(side.filter(m => !pair(m, from, true)));
-    for (const m of [...rest]) if (pair(m, from, false)) rest.delete(m);
+  /** The matches of `side` that no copy already in `blob` took, in order. */
+  const unpaired = (side: SecretMatch[]): SecretMatch[] => {
+    if (side.length === 0 || blob.length === 0) return side;
+    const open = new OpenCopies(blob, side);
+    const rest = new Set(side.filter(m => !pair(m, open, true)));
+    for (const m of [...rest]) if (pair(m, open, false)) rest.delete(m);
     return [...rest];
   };
-  blobSides.forEach((side, i) => {
-    // A later stage is deduplicated only against the earlier stages.
-    const before = new Map([...open].map(([k, v]) => [k, [...v]]));
-    for (const m of i > 0 ? unpaired(side, before) : side) {
-      blob.push(m);
-      if (m.valueDigest !== undefined) {
-        const k = valueKey(m);
-        const list = open.get(k) ?? [];
-        list.push(blob.length - 1);
-        open.set(k, list);
-      }
-    }
-  });
-  const kept = unpaired(disk, open);
+  // A later stage is deduplicated only against the earlier stages: `blob`
+  // holds those, and nothing of its own, while it is paired.
+  for (const side of blobSides) for (const m of unpaired(side)) blob.push(m);
+  const kept = unpaired(disk);
   return [...blob, ...kept];
 }
 
 const MERGE_SEVERITY_RANK: Record<SecretMatch['severity'], number> = { low: 1, medium: 2, high: 3, critical: 4 };
+const mergeRank = (m: SecretMatch): number => MERGE_SEVERITY_RANK[m.severity];
+
+/** Positions of one severity, in order; those before `next` are used up. */
+interface PositionQueue {
+  positions: number[];
+  next: number;
+}
+
+/**
+ * The positions in `blob` that one side can still be paired with, for
+ * {@link mergeCopies}. The lowest-severity open copy comes first, so a higher
+ * copy is never wasted on a critical one, and among equals the earliest.
+ *
+ * Positions are queued by value, and by value and line, one queue per
+ * severity, so a pairing costs the same however often a value repeats: a file
+ * can hold one value many thousands of times. A position taken through one
+ * index is passed over in the other. A paired entry of `blob` may change
+ * severity, but it is taken by then and is not looked at again.
+ */
+class OpenCopies {
+  private readonly byValue = new Map<string, PositionQueue[]>();
+  private readonly byLine = new Map<string, PositionQueue[]>();
+  private readonly taken = new Set<number>();
+
+  constructor(blob: readonly SecretMatch[], side: readonly SecretMatch[]) {
+    const wanted = new Set(side.map(valueKey));
+    blob.forEach((m, pos) => {
+      if (m.valueDigest === undefined || !wanted.has(valueKey(m))) return;
+      OpenCopies.add(this.byValue, valueKey(m), mergeRank(m), pos);
+      OpenCopies.add(this.byLine, OpenCopies.lineKey(m), mergeRank(m), pos);
+    });
+  }
+
+  /** Two matches share it when their values are equal and {@link sameLine} holds. */
+  private static lineKey(m: SecretMatch): string {
+    return `${valueKey(m)}\0${m[MATCH_LINE]?.key() ?? ''}`;
+  }
+
+  private static add(index: Map<string, PositionQueue[]>, key: string, rank: number, pos: number): void {
+    let queues = index.get(key);
+    if (queues === undefined) {
+      queues = [1, 2, 3, 4].map(() => ({ positions: [], next: 0 }));
+      index.set(key, queues);
+    }
+    queues[rank - 1].positions.push(pos);
+  }
+
+  /** Take the open position `m` pairs with, or undefined when there is none. */
+  take(m: SecretMatch, onEqualLine: boolean): number | undefined {
+    const queues = onEqualLine ? this.byLine.get(OpenCopies.lineKey(m)) : this.byValue.get(valueKey(m));
+    for (const q of queues ?? []) {
+      while (q.next < q.positions.length) {
+        const pos = q.positions[q.next++];
+        if (this.taken.has(pos)) continue;
+        this.taken.add(pos);
+        return pos;
+      }
+    }
+    return undefined;
+  }
+}
 
 /**
  * 2.5, step 3, run AFTER the baseline: a disk-copy header-only match is
