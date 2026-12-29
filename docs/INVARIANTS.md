@@ -2369,9 +2369,14 @@ reach a planted `node` the same way, depending on how that manager starts it;
 so may an MCP client that starts the `vault-guard-mcp` shim there. This is read
 from the shim's text and the configs; none of these starts has been run on
 Windows. A user can set `NoDefaultCurrentDirectoryInExePath` (to any value) in
-the environment cmd.exe, the hook manager or the client starts with, or, for a
-command typed by hand, use PowerShell or Git Bash, which do not search the
-working directory for a bare name.
+the environment cmd.exe or the hook manager starts with, or, for a command
+typed by hand, use PowerShell or Git Bash and type the plain name
+`vault-guard`, not `vault-guard.cmd`: those shells do not search the working
+directory for a bare name, but the `.cmd` shim runs in cmd.exe again. The
+variable is not a remedy for an MCP client: a client may not pass an inherited
+variable on to the server it starts, and may look in the working directory for
+the command whatever the variable says. There the remedy is a client
+configuration that names node and the server's script by absolute path.
 
 The rule covers the packages. Repository scripts under
 `scripts/` and `bench/` start git, npm and others by name; they run in this
