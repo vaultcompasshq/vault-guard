@@ -119,11 +119,36 @@ function main() {
   lines.push(
     'A finding of `api-key-generic` or `secret-generic` is reported at `low` instead of its own severity when ' +
       'its value says in words that it is not a credential and the conditions below hold, for example `leave-blank-this-key-is-not-needed` or ' +
-      '`stated-openly-not-a-credential`. The finding stays in every report, with a `demotion` record whose reason is ' +
+      '`stated-openly-not-a-credential`. A finding lowered this way stays in every report, with a `demotion` record whose reason is ' +
       '`placeholder-phrase`. The phrases are a closed list, `PLACEHOLDER_PHRASES` in ' +
       '`packages/core/src/utils/placeholder-phrase.ts` (`not a credential`, `not an api key`, `api key not needed`, ' +
-      '`this key is not needed` and the like), and nothing in a repository changes it.',
+      '`this key is not needed` and the like), and nothing in a repository changes it. A severity of `critical` or ' +
+      '`medium` set for one of the two rules in `severity_overrides` is lowered to `low` as well, so `--fail-on low` ' +
+      '(or `"fail_on": "low"`) is the way to block on these values.',
   );
+  lines.push('');
+  lines.push(
+    'This applies only to a match the rule would otherwise report. A value that an earlier check drops is still ' +
+      'dropped, with no finding at any severity:',
+  );
+  lines.push('');
+  lines.push(
+    '- `not-a-real`, joined by hyphens and in any case, is a placeholder marker (`STANDARD_MARKERS` in ' +
+      '`packages/core/src/utils/placeholder.ts`). So the four phrases that begin with `not a real` (credential, key, ' +
+      'token, api key) are not reported in hyphen form: `not-a-real-key-published-by-me` only adds one to ' +
+      '`run.placeholder_skips`. Joined by underscores, in quotes or not, `not_a_real_key_published_by_me` is reported at ' +
+      '`low`. The other 17 phrases are not markers in either form.',
+  );
+  lines.push(
+    '- A value that holds a marker in its other words (`demo`, `test`, `sample` and the rest of `AGGRESSIVE_MARKERS` ' +
+      'and `STANDARD_MARKERS`) is a placeholder skip too.',
+  );
+  lines.push(
+    '- A value that is not in quotes and is joined by underscores only can read as the name of a variable: ' +
+      '`API_KEY=no_api_key_needed_published_by_me` is not reported and not counted. A single letter in it, as in ' +
+      '`not_a_credential_published_by_me`, prevents that reading.',
+  );
+  lines.push('- A value below the entropy threshold is not reported and not counted.');
   lines.push('');
   lines.push(
     'Beside the phrase the value may hold at most three other words, of at most 24 letters together. Every word, ' +
@@ -137,11 +162,19 @@ function main() {
   lines.push(
     'The assignment also has to stand alone, or the severity is kept. Key and value are on one line; after the value ' +
       '(and its closing quote) the line holds only whitespace and the characters `,` `;` `)` `]` `}`, so no comment ' +
-      'and no second field; the next line that is not blank or a line comment does not start with a string or one ' +
-      'of `+ . & | \\ % ? < ^ , ;`, is not indented deeper than the line of the key and does not start with `-` at its ' +
+      'and no second field; the next line that is not blank or a line comment does not start with a string (a ' +
+      'prefixed one included), `/*` or one ' +
+      'of `+ . & | \\ % ? < ^ , ;`, is not indented deeper than the line of the key or with other whitespace, and does not start with `-` at its ' +
       'indentation; and the line before, blank and comment lines aside, does not end in one of ' +
-      '`\\ + - * / % & | ^ < > = ? . ~ !`. A field of a JSON object with another field on the ' +
+      '`\\ + - * / % & | ^ < > = ? . ~ !`. At most 20 blank and comment lines are passed over on either side, and a ' +
+      'comment line passed over above may not end in a backslash. A field of a JSON object with another field on the ' +
       'next line is therefore not lowered, because that line starts with a string.',
+  );
+  lines.push('');
+  lines.push(
+    'These are the only checks on the lines around the value. A next line that goes on with the expression in another ' +
+      'way is not seen: when it starts with a closing bracket (`) + "..."`), or with a word (`or "..."`), and is not ' +
+      'indented deeper than the key, the value is lowered.',
   );
   lines.push('');
   // Written by hand from isNonSecretConnectionString and isPlaceholderSecret in

@@ -363,6 +363,36 @@ describe('the value has to stand alone on its line', () => {
     high(first(`// value \\\napiKey = "${V}"\n`));
   });
 
+  it('keeps high: the next line starts with a block comment, whatever follows it', () => {
+    high(first(`apiKey = "${V}"\n/* c */\nnext = 1\n`));
+  });
+
+  it.each([
+    ['blank', '\n'],
+    ['comment', '# c\n'],
+  ])('at most 20 %s lines are passed over on either side', (_name, line) => {
+    for (const n of [20, 21]) {
+      const below = first(`API_KEY=${V}\n${line.repeat(n)}OTHER=1\n`);
+      const above = first(`OTHER=1\n${line.repeat(n)}API_KEY=${V}\n`);
+      expect([below.severity, above.severity]).toEqual(n === 20 ? ['low', 'low'] : ['high', 'high']);
+    }
+  });
+
+  // Not wanted, but what the check does today: it has no list of brackets or
+  // word operators for the next line, so the value counts as whole although the
+  // expression goes on. RULES.md and INVARIANTS.md say so.
+  it.each([
+    ['a closing bracket, then a concatenation', `f(apiKey = "${V}"\n) + "${R}"\n`],
+    ['a closing square bracket, then a concatenation', `f([apiKey = "${V}"\n] + "${R}")\n`],
+    ['a word operator at the same indentation', `apiKey = "${V}"\nor "${R}"\n`],
+  ])('known gap, lowered: the next line starts with %s', (_name, text) => {
+    expect(first(text).demotion).toEqual(RECORD);
+  });
+
+  it('keeps high: a word operator on a deeper next line', () => {
+    high(first(`apiKey = "${V}"\n  or "${R}"\n`));
+  });
+
   it.each([
     ['a dot and more characters', `apiKey = "${V}.9f3kQ2mZ8xT1vB7n"`],
     ['a space and more characters', `apiKey = "${V} 9f3kQ2mZ8xT1vB7n"`],
@@ -388,6 +418,103 @@ describe('the value has to stand alone on its line', () => {
     expect(m.severity).toBe('high');
     expect(m.demotion).toBeUndefined();
   });
+});
+
+describe('a value that an earlier check drops stays dropped', () => {
+  /** What a scan of one line gives: the severities reported and the placeholder skips counted. */
+  function scan(line: string): { severities: string[]; skips: number } {
+    const placeholderSkips = { count: 0, lines: [] };
+    const ms = scanner.scanContent(`${line}\n`, { filePath: 'src/config.ts', placeholderSkips });
+    return { severities: ms.map(m => m.severity), skips: placeholderSkips.count };
+  }
+  const LOW = { severities: ['low'], skips: 0 };
+  const SKIPPED = { severities: [], skips: 1 };
+  const DROPPED = { severities: [], skips: 0 };
+  const hyphens = (p: string): string => `${p.replace(/ /g, '-')}-published-by-me`;
+  const underscores = (p: string): string => `${p.replace(/ /g, '_')}_published_by_me`;
+  const NOT_A_REAL = ['not a real credential', 'not a real key', 'not a real token', 'not a real api key'];
+
+  it('joined by hyphens, exactly the four phrases with "not a real" are placeholder skips; the others are lowered', () => {
+    for (const p of PLACEHOLDER_PHRASES) {
+      const want = NOT_A_REAL.includes(p) ? SKIPPED : LOW;
+      for (const line of [`apiKey: "${hyphens(p)}"`, `API_KEY=${hyphens(p)}`, `LOOKUP_SECRET = '${hyphens(p)}'`]) {
+        expect([line, scan(line)]).toEqual([line, want]);
+      }
+    }
+    expect(scan('apiKey: "Not-A-Real-Key-Published-By-Me"')).toEqual(SKIPPED);
+  });
+
+  it('joined by underscores and in quotes, every phrase is lowered', () => {
+    for (const p of PLACEHOLDER_PHRASES) expect([p, scan(`apiKey: "${underscores(p)}"`)]).toEqual([p, LOW]);
+  });
+
+  it('one underscore inside "not a real" is enough for the finding to be lowered, one after it is not', () => {
+    expect(scan('apiKey: "not-a_real-key-published-by-me"')).toEqual(LOW);
+    expect(scan('apiKey: "not_a-real-key-published-by-me"')).toEqual(LOW);
+    expect(scan('apiKey: "not-a-real_key_published_by_me"')).toEqual(SKIPPED);
+  });
+
+  it('joined by underscores only and not in quotes, a phrase with no single letter reads as a code identifier: no finding, no count', () => {
+    for (const p of PLACEHOLDER_PHRASES) {
+      const want = p.split(' ').includes('a') ? LOW : DROPPED;
+      expect([p, scan(`API_KEY=${underscores(p)}`)]).toEqual([p, want]);
+    }
+  });
+
+  it('a generic placeholder marker in the other words is a placeholder skip', () => {
+    expect(scan('apiKey: "not-a-credential-published-by-demo"')).toEqual(SKIPPED);
+  });
+
+  it('a value under the entropy threshold is dropped with no count', () => {
+    expect(scan('apiKey: "not-a-real-token-for-local-dev"')).toEqual(DROPPED);
+    expect(scan('apiKey: "credential-not-needed-for-local-dev"')).toEqual(DROPPED);
+  });
+});
+
+/**
+ * Wall-time bounds in the style of redos-timing.test.ts: a budget far above
+ * the linear cost and well below the quadratic one, on inputs sized for that.
+ * Each text starts with one character outside Latin-1, which makes the engine
+ * store it with two bytes a character, the slower case.
+ */
+describe('the look around the value costs linear time', () => {
+  const V = 'stated-openly-not-a-credential';
+  const BUDGET_MS = 2000;
+  const CHARS = 4 * 1024 * 1024;
+
+  function timed(text: string): { ms: number; found: SecretMatch[] } {
+    const t0 = performance.now();
+    const found = scanner.scanContent(`\u4e2d${text}`);
+    return { ms: performance.now() - t0, found };
+  }
+
+  it('one 4M line of assignments: the walk after each value stops at the first character that is not closing punctuation', () => {
+    // Reading to the end of the line for each value measured 9,200ms, about
+    // four times what half the length took. Stopping early: about 600ms.
+    const unit = `api_key="${V}",`;
+    const { ms, found } = timed(unit.repeat(Math.floor(CHARS / unit.length)));
+    expect(found.length).toBe(Math.floor(CHARS / unit.length));
+    // Only the last one ends the line.
+    expect(found.filter(m => m.demotion !== undefined)).toEqual([found[found.length - 1]]);
+    expect(ms).toBeLessThan(BUDGET_MS);
+  }, 60_000);
+
+  // These lines are read whole, but only for the last value of a line and only
+  // from at most 21 lines away, so they were linear already.
+  const block = `# api_key=${V}\n`.repeat(20);
+  it.each([
+    ['before', `${'x'.repeat(CHARS)}\n${block}`],
+    ['after', `${block}${'x'.repeat(CHARS)}\n`],
+    ['before, all operators', `${'+'.repeat(CHARS)}x\n${block}`],
+    ['holding the value at its end', `${'x '.repeat(CHARS / 2)}${block.slice(2)}`],
+    ['of spaces before', `x\n${' '.repeat(CHARS)}\n${block}`],
+    ['of spaces after', `${block}${' '.repeat(CHARS)}\nx\n`],
+  ])('a 4M line %s', (_name, text) => {
+    const { ms, found } = timed(text);
+    expect(found).toHaveLength(20);
+    for (const m of found) expect(m.demotion).toEqual(RECORD);
+    expect(ms).toBeLessThan(BUDGET_MS);
+  }, 60_000);
 });
 
 describe('only api-key-generic and secret-generic', () => {
@@ -419,6 +546,8 @@ describe('only api-key-generic and secret-generic', () => {
     const text = 'apiKey = "stated-openly-not-a-credential"\n';
     const crit = only(text, 'src/config.ts', new SecretScanner({ severity_overrides: { 'api-key-generic': 'critical' } }));
     expect(crit).toMatchObject({ severity: 'low', demotion: { from: 'critical', reason: 'placeholder-phrase' } });
+    const secret = only('secret = "stated-openly-not-a-credential"\n', 'src/config.ts', new SecretScanner({ severity_overrides: { 'secret-generic': 'critical' } }));
+    expect(secret).toMatchObject({ severity: 'low', demotion: { from: 'critical', reason: 'placeholder-phrase' } });
     const low = only(text, 'src/config.ts', new SecretScanner({ severity_overrides: { 'api-key-generic': 'low' } }));
     expect(low.severity).toBe('low');
     expect(low.demotion).toBeUndefined();

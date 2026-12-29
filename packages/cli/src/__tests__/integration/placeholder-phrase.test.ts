@@ -62,6 +62,28 @@ describe('placeholder-phrase demotion through the CLI', () => {
     expect(r.code).toBe(1);
   });
 
+  it('severity_overrides critical does not keep them blocking; --fail-on low does', async () => {
+    const files = { ...LOWERED, '.vault-guard.json': '{ "severity_overrides": { "api-key-generic": "critical" } }\n' };
+    const r = await runMode('plain', files);
+    const doc = JSON.parse(r.stdout);
+    const ms = doc.results.flatMap((x: { matches: unknown[] }) => x.matches);
+    expect(ms).toHaveLength(2);
+    for (const m of ms) expect(m).toMatchObject({ severity: 'low', demotion: { from: 'critical', reason: 'placeholder-phrase' } });
+    expect(doc.run.blocking_matches).toBe(0);
+    expect(r.code).toBe(0);
+    process.chdir(originalCwd);
+    const strict = await runMode('plain', files, { failOn: 'low' });
+    expect(JSON.parse(strict.stdout).run.blocking_matches).toBe(2);
+    expect(strict.code).toBe(1);
+  });
+
+  it.each(MODES)('%s: "not a real" in hyphen form gives no finding, only a placeholder skip', async mode => {
+    const r = await runMode(mode, { 'src/keys.ts': 'export const k = { apiKey: "not-a-real-key-for-local-dev" };\n' });
+    const doc = JSON.parse(r.stdout);
+    expect(doc.results).toEqual([]);
+    expect(doc.run).toMatchObject({ placeholder_skips: 1, demoted_matches: 0, blocking_matches: 0 });
+  });
+
   it.each(MODES)('%s: a word-like value beside them still blocks', async mode => {
     const r = await runMode(mode, { ...LOWERED, 'src/keys.ts': 'export const LOOKUP_SECRET = "weekday-lookup-salt-phrase";\n' });
     const doc = JSON.parse(r.stdout);

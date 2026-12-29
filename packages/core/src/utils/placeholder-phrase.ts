@@ -90,8 +90,8 @@ export function readsAsPlaceholderPhrase(value: string): boolean {
   });
 }
 
-/** The rest of a line that holds only whitespace and closing punctuation. */
-const LINE_IS_OVER = /^[\s,;)\]}]*$/;
+/** What may follow the value on its line: whitespace and closing punctuation. One character. */
+const CLOSING = /[\s,;)\]}]/;
 /** The start of a line that goes on with the value before it: a string, a prefixed string, or an operator. */
 const CONTINUES = /^(?:["'`+.&|\\%?<^,;]|(?:[frbul]{1,2}|u8r?|\$@?|@\$?)["'`])/i;
 /** The end of a line that the next line goes on with. */
@@ -108,6 +108,20 @@ const indentOf = (line: string): string => line.slice(0, line.length - line.trim
 function lineFrom(content: string, at: number): { line: string; next: number } {
   const nl = content.indexOf('\n', at);
   return nl === -1 ? { line: content.slice(at), next: content.length } : { line: content.slice(at, nl), next: nl + 1 };
+}
+
+/**
+ * Where the next line starts when the line is over at `at`, holding only
+ * {@link CLOSING} characters from there on; undefined when it goes on. The walk
+ * stops at the first other character: a line can hold very many matches, and
+ * reading to its end for each of them is quadratic.
+ */
+function nextLineIfOver(content: string, at: number): number | undefined {
+  for (let i = at; i < content.length; i++) {
+    if (content[i] === '\n') return i + 1;
+    if (!CLOSING.test(content[i])) return undefined;
+  }
+  return content.length;
 }
 
 /**
@@ -128,16 +142,20 @@ function lineFrom(content: string, at: number): { line: string; next: number } {
  * - the line before, blank and comment lines aside, does not end in a backslash
  *   or an operator. A comment line does not end in a backslash either;
  * - there are at most 20 blank or comment lines between it and each of those.
+ *
+ * Cost: everything after the check that the line is over runs for at most one
+ * value a line, the last one, so the walk back to the line start and the looks
+ * at the lines around it read a line a bounded number of times however long it is.
  */
 export function standsAloneOnItsLine(content: string, matchStart: number, start: number, end: number): boolean {
   if (content.slice(matchStart, start).includes('\n')) return false;
   const quote = content[start - 1];
   const quoted = quote === '"' || quote === "'";
   if (quoted && content[end] !== quote) return false;
-  const rest = lineFrom(content, quoted ? end + 1 : end);
-  if (!LINE_IS_OVER.test(rest.line)) return false;
+  const next = nextLineIfOver(content, quoted ? end + 1 : end);
+  if (next === undefined) return false;
   const lineStart = content.lastIndexOf('\n', matchStart) + 1;
-  return !goesOnBelow(content, rest.next, indentOf(content.slice(lineStart, matchStart))) && !goesOnFromAbove(content, lineStart);
+  return !goesOnBelow(content, next, indentOf(content.slice(lineStart, matchStart))) && !goesOnFromAbove(content, lineStart);
 }
 
 function goesOnBelow(content: string, from: number, keyIndent: string): boolean {

@@ -1457,7 +1457,7 @@ MEDIA_TYPE_ROWS`), `content-demotion.test.ts` (`demotion in scanContent`,
 demoted`, `U13: run starts are found by one lazy linear sweep per copy`) and
 `merge-copies.test.ts` (`U14: mergeCopies keeps the higher-severity copy`).
 
-## A value that says it is not a credential is lowered, never dropped, and only by a closed list
+## A reported value that says it is not a credential is lowered, not dropped, and only by a closed list
 
 The rule (issue 230): a match of the built-in `api-key-generic` or
 `secret-generic` is lowered to low, with a demotion record (from, reason
@@ -1480,16 +1480,36 @@ The rule (issue 230): a match of the built-in `api-key-generic` or
   A quoted value closes with its own quote. After the value the line holds only
   whitespace and `,` `;` `)` `]` `}`: no comment, no second field, no operator.
   The next line that is not blank or a line comment does not start with a
-  string, a prefixed string or one of `+ . & | \ % ? < ^ , ;`, is not indented
-  deeper than the key's line, and does not start with `-` at its indentation.
-  The line before that is not blank or a line comment does not end in one of
-  `\ + - * / % & | ^ < > = ? . ~ !`. Those two lists of characters are the whole
-  check on the lines around the value.
+  string, a prefixed string, `/*` or one of `+ . & | \ % ? < ^ , ;`, is not
+  indented deeper than the key's line or with other whitespace, and does not
+  start with `-` at its indentation. The line before that is not blank or a line
+  comment does not end in one of `\ + - * / % & | ^ < > = ? . ~ !`. At most 20
+  blank and comment lines are passed over on either side, and a comment line
+  passed over above does not end in a backslash. That is the whole check on the
+  lines around the value. Known gap: an expression that goes on in another way
+  is not seen, so a next line starting with a closing bracket (`) + "..."`) or a
+  word operator (`or "..."`), no deeper than the key's line, does not keep the
+  severity.
 
 It is a demotion like the one above: the rule id, the position and every
 fingerprint are unchanged, the finding stays in the text, JSON and SARIF with
 the reason, `run.demoted_by_reason` counts it, `--fail-on low` blocks on it, and
-the baseline writer treats it as a demoted match. No other rule is lowered by it:
+the baseline writer treats it as a demoted match. A `critical` from
+`severity_overrides` is lowered the same way.
+
+It is asked only about a match the scan would report, after every check that
+drops one, and changes none of those. The standard placeholder marker
+`not-a-real` therefore still drops the four phrases that begin with `not a real`
+when they are joined by hyphens: no finding, only `run.placeholder_skips` (or no
+count, under the entropy threshold). Joined by underscores they are reported at
+low. An unquoted value joined by underscores only, with no
+single-letter word, can be dropped as a code identifier, with no count.
+
+The look around a value costs linear time in the file: the walk after the value
+stops at the first character that is not closing punctuation, and the lines
+around are read only for the last value of a line.
+
+No other rule is lowered by it:
 not `password-in-code`, not `bearer-token`, no provider-format rule, and not a
 rule from `extra_patterns` that takes one of the two ids. No config key, flag,
 path or file in the tree turns it on, off or wider, so a pull request cannot
@@ -1520,8 +1540,10 @@ Enforced by: `packages/core/src/utils/placeholder-phrase.ts`
 secret-scanner.ts. Tests: core `placeholder-phrase.test.ts` (`holds exactly these
 phrases, so a change to it has to change this test`, `real-shaped and
 human-chosen values keep high and carry no record`, `never, whatever phrase it
-holds`, `the value has to stand alone on its line`, `only api-key-generic and
-secret-generic`, `nothing leaves the report`) and the CLI file of the same name.
+holds`, `the value has to stand alone on its line`, `a value that an earlier
+check drops stays dropped`, `the look around the value costs linear time`, `only
+api-key-generic and secret-generic`, `nothing leaves the report`) and the CLI
+file of the same name.
 
 ## Grouping is presentation: every member is a finding
 
