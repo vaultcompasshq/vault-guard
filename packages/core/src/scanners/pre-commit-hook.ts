@@ -795,6 +795,7 @@ export class PreCommitHook {
 
     let hooksPath = '';
     try {
+      // The pin is defence in depth here: resolveGitDir has already refused such a repository.
       hooksPath = execGitSync([...NO_BARE_DISCOVERY, 'config', '--get', 'core.hooksPath'], {
         cwd,
         encoding: 'utf-8',
@@ -1622,6 +1623,7 @@ export class PreCommitHook {
    */
   private resolveWorktreeRoot(cwd: string): string | null {
     try {
+      // The pin is defence in depth here: the one caller has already been through resolveGitDir.
       const rel = execGitSync([...NO_BARE_DISCOVERY, 'rev-parse', '--show-toplevel'], {
         cwd,
         encoding: 'utf-8',

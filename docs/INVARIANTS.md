@@ -2313,9 +2313,10 @@ the README; the native hook lives in the common git directory and runs in
 every worktree.
 
 
-## On Windows no child process is started by bare name with the repository as its working directory
+## On Windows vault-guard, once running, starts no child process by bare name with the repository as its working directory
 
-A program named without a path is looked for in the child's working directory
+This is about what vault-guard itself starts, not about how vault-guard is
+started (see the known limits). A program named without a path is looked for in the child's working directory
 before PATH: libuv, under Node's `child_process`, tries `git.com` and
 `git.exe` there, and cmd.exe tries `git.bat` and `git.cmd` as well.
 vault-guard runs git in the repository it scans, so through 1.15.5 a file of
@@ -2354,7 +2355,25 @@ the built CLI and the exported functions that start git, with the variable
 unset and set, with no git on PATH, and with a PATH entry that leads to the
 repository. Those cases have not yet been run on Windows.
 
-**Known limits.** The rule covers the packages. Repository scripts under
+**Known limits.** The launcher is not covered. The rule holds for what the tool
+starts once it is running, and the `pre-commit.cmd` companion sets
+`NoDefaultCurrentDirectoryInExePath` before it looks up any command. Nothing
+sets it for another start through cmd.exe: the CLI entry does so only after
+node has started. npm's `vault-guard.cmd` shim ends in a bare `node` when no
+`node.exe` is beside it, and cmd.exe looks in the working directory first. So
+`vault-guard scan` typed in cmd.exe at the root of a hostile repository can run
+a `node.exe` or `node.cmd` from there, or a `vault-guard.cmd` in place of the
+shim itself. The configs `install-hook` writes for lefthook and pre-commit
+(`vault-guard scan --staged`) may start the shim at the repository root and
+reach a planted `node` the same way, depending on how that manager starts it;
+so may an MCP client that starts the `vault-guard-mcp` shim there. This is read
+from the shim's text and the configs; none of these starts has been run on
+Windows. A user can set `NoDefaultCurrentDirectoryInExePath` (to any value) in
+the environment cmd.exe, the hook manager or the client starts with, or, for a
+command typed by hand, use PowerShell or Git Bash, which do not search the
+working directory for a bare name.
+
+The rule covers the packages. Repository scripts under
 `scripts/` and `bench/` start git, npm and others by name; they run in this
 repository only. The Action's run script starts git by name as well, from bash,
 which looks for a name without a slash on PATH only. The editor extension

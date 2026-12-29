@@ -412,8 +412,8 @@ describe('a header-only entry binds the file with a slow digest (vg-fd-v2)', () 
 
 /**
  * Audit 2026-12-08, L2. The cap bounds scrypt work. An entry in an old form
- * is matched with one SHA-256, so the cap does not apply to it: for the one
- * compatibility release it still suppresses a finding the cap refused a
+ * is matched with one SHA-256, so the cap does not apply to it: as long as
+ * the old forms are read it still suppresses a finding the cap refused a
  * slow key. It comes from the same baseline as every other entry (the base
  * ref's under --trust-base), so it gives a head nothing.
  */

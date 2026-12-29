@@ -679,7 +679,7 @@ function withContentKeys(results: FileScanResult[], opts: FormatOptions, fpCwd: 
  *
  * What it says about the baseline is exact: no entry in a slow form
  * (`vg-fp-v3`, `vg-fd-v2`) can match them. An entry in an old form is matched
- * without a slow derivation and still can, for the compatibility release.
+ * without a slow derivation and still can, as long as the old forms are read.
  * `file_digests` counts the files a baseline entry needed a digest of and did
  * not get one for; a finding an old-form entry suppressed is not among them.
  */
