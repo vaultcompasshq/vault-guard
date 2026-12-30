@@ -1,5 +1,5 @@
 import { SecretScanner } from '../secret-scanner';
-import { PLACEHOLDER_PHRASES, readsAsPlaceholderPhrase } from '../../utils/placeholder-phrase';
+import { PLACEHOLDER_PHRASES, readsAsPlaceholderPhrase, standsAloneOnItsLine } from '../../utils/placeholder-phrase';
 import { contentFingerprint } from '../../match-fingerprint';
 import { MATCH_VALUE } from '../../value-digest';
 import { demotionText, formatJson, formatSarif, type FileScanResult } from '../../scan-output';
@@ -472,48 +472,79 @@ describe('a value that an earlier check drops stays dropped', () => {
 });
 
 /**
- * Wall-time bounds in the style of redos-timing.test.ts: a budget far above
- * the linear cost and well below the quadratic one, on inputs sized for that.
+ * Growth between two sizes, not a limit in milliseconds: machines differ in
+ * speed by more than the linear and the quadratic cost do at a testable size.
  * Each text starts with one character outside Latin-1, which makes the engine
  * store it with two bytes a character, the slower case.
  */
 describe('the look around the value costs linear time', () => {
   const V = 'stated-openly-not-a-credential';
-  const BUDGET_MS = 2000;
-  const CHARS = 4 * 1024 * 1024;
+  const SMALL = 240_000;
+  const LARGE = 4 * SMALL;
+  const FLOOR_MS = 5;
+  const MAX_GROWTH = 8;
 
-  function timed(text: string): { ms: number; found: SecretMatch[] } {
-    const t0 = performance.now();
-    const found = scanner.scanContent(`\u4e2d${text}`);
-    return { ms: performance.now() - t0, found };
+  /** The fastest of three runs, after one to warm up. */
+  function best(run: () => void): number {
+    run();
+    let ms = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now();
+      run();
+      ms = Math.min(ms, performance.now() - t0);
+    }
+    return ms;
   }
 
-  it('one 4M line of assignments: the walk after each value stops at the first character that is not closing punctuation', () => {
-    // Reading to the end of the line for each value measured 9,200ms, about
-    // four times what half the length took. Stopping early: about 600ms.
-    const unit = `api_key="${V}",`;
-    const { ms, found } = timed(unit.repeat(Math.floor(CHARS / unit.length)));
-    expect(found.length).toBe(Math.floor(CHARS / unit.length));
-    // Only the last one ends the line.
+  /**
+   * How many times longer the large input takes than the small one. Four times
+   * the input is 4 when the cost is linear and 16 when it is quadratic, on a
+   * slow machine as on a fast one. A small time under the floor counts as the
+   * floor, so that timer noise is not divided by next to nothing.
+   */
+  function growth(small: () => void, large: () => void): number {
+    return best(large) / Math.max(best(small), FLOOR_MS);
+  }
+
+  it('one line of assignments: the walk after each value stops at the first character that is not closing punctuation', () => {
+    const head = 'api_key="';
+    const unit = `${head}${V}",`;
+    const lineOf = (chars: number): string => `\u4e2d${unit.repeat(Math.floor(chars / unit.length))}`;
+
+    // What the scan makes of the line: only the last value ends it.
+    const found = scanner.scanContent(lineOf(SMALL));
+    expect(found).toHaveLength(Math.floor(SMALL / unit.length));
     expect(found.filter(m => m.demotion !== undefined)).toEqual([found[found.length - 1]]);
-    expect(ms).toBeLessThan(BUDGET_MS);
+
+    // The check is timed by itself, once for each value of the line. In a whole
+    // scan the rules take most of the time: reading to the end of the line for
+    // each value then grew 8 times, too near the 4 of a linear cost to tell.
+    const askEach = (line: string) => (): void => {
+      for (let at = 1; at < line.length; at += unit.length) {
+        const start = at + head.length;
+        standsAloneOnItsLine(line, at, start, start + V.length);
+      }
+    };
+    expect(growth(askEach(lineOf(SMALL)), askEach(lineOf(LARGE)))).toBeLessThan(MAX_GROWTH);
   }, 60_000);
 
   // These lines are read whole, but only for the last value of a line and only
   // from at most 21 lines away, so they were linear already.
   const block = `# api_key=${V}\n`.repeat(20);
-  it.each([
-    ['before', `${'x'.repeat(CHARS)}\n${block}`],
-    ['after', `${block}${'x'.repeat(CHARS)}\n`],
-    ['before, all operators', `${'+'.repeat(CHARS)}x\n${block}`],
-    ['holding the value at its end', `${'x '.repeat(CHARS / 2)}${block.slice(2)}`],
-    ['of spaces before', `x\n${' '.repeat(CHARS)}\n${block}`],
-    ['of spaces after', `${block}${' '.repeat(CHARS)}\nx\n`],
-  ])('a 4M line %s', (_name, text) => {
-    const { ms, found } = timed(text);
+  it.each<[string, (chars: number) => string]>([
+    ['before', n => `${'x'.repeat(n)}\n${block}`],
+    ['after', n => `${block}${'x'.repeat(n)}\n`],
+    ['before, all operators', n => `${'+'.repeat(n)}x\n${block}`],
+    ['holding the value at its end', n => `${'x '.repeat(n / 2)}${block.slice(2)}`],
+    ['of spaces before', n => `x\n${' '.repeat(n)}\n${block}`],
+    ['of spaces after', n => `${block}${' '.repeat(n)}\nx\n`],
+  ])('a long line %s', (_name, shape) => {
+    const small = `\u4e2d${shape(SMALL)}`;
+    const large = `\u4e2d${shape(LARGE)}`;
+    const found = scanner.scanContent(large);
     expect(found).toHaveLength(20);
     for (const m of found) expect(m.demotion).toEqual(RECORD);
-    expect(ms).toBeLessThan(BUDGET_MS);
+    expect(growth(() => scanner.scanContent(small), () => scanner.scanContent(large))).toBeLessThan(MAX_GROWTH);
   }, 60_000);
 });
 
