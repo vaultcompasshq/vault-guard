@@ -124,3 +124,20 @@ A false positive the rules accept: because a password may hold a single quote, a
 | `api-key-generic` | high | 3.5 | `gi` | `api[_-]?key["']?\\s*[:=]\\s*["']?([a-zA-Z0-9_-]{20,})` |
 | `secret-generic` | high | 3.5 | `gi` | `secret["']?\\s*[:=]\\s*["']?([a-zA-Z0-9_-]{20,})` |
 | `password-in-code` | high | 3.2 | `gi` | `(?<![a-zA-Z0-9_-])password["']?\\s*[:=]\\s*["']([a-zA-Z0-9_\\-!@#$%^&*]{12,})` |
+
+## Typed assignments
+
+The rules below also read an assignment with a type written between the name and the value, such as `const API_KEY: &str = "..."` or `var apiKey string = "..."`. Each has a second pattern for it, with the same flags, severity, entropy gate and value filters as its row above. The name, the type and the equals sign have to be on one line; the value is on that line, or on the next one if that line starts with its quote and no colon follows the closing one. The type may be at most 40 characters with no comma, colon, semicolon, parenthesis, brace, equals sign or double quote in it; a single quote counts only as the start of a Rust lifetime (`&'static str`).
+
+A match of a second pattern is reported only where it overlaps no finding of any first pattern, so it adds findings and never moves, replaces or groups one. It is also dropped where the same rule's first pattern matched its value, so a value that a filter declined there is not judged a second time. A finding from a second pattern is listed on its own and never joins a display group.
+
+| ID | Regex source |
+| --- | --- |
+| `mistral` | `(?:mistral_api_key\|MISTRAL_API_KEY)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9]{32})` |
+| `together-ai` | `(?:together_api_key\|TOGETHER_API_KEY)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-f0-9]{64})` |
+| `deepseek` | `(?:deepseek_api_key\|DEEPSEEK_API_KEY)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?(sk-[a-f0-9]{32})` |
+| `aws-secret-context` | `(?:aws_secret_access_key\|AWS_SECRET_ACCESS_KEY)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9/+]{40})` |
+| `cloudflare-token` | `(?:cloudflare_api_token\|CLOUDFLARE_API_TOKEN)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9_-]{40})` |
+| `api-key-generic` | `api[_-]?key["']?[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9_-]{20,})` |
+| `secret-generic` | `secret["']?[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9_-]{20,})` |
+| `password-in-code` | `(?<![a-zA-Z0-9_-])password["']?[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']([a-zA-Z0-9_\\-!@#$%^&*]{12,})` |

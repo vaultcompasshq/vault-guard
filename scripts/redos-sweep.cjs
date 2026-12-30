@@ -238,6 +238,18 @@ function measureRule(entry) {
   };
 }
 
+/**
+ * Measure a rule on every pattern it has and return the worse result, under the
+ * rule's own id, so the baseline keeps one verdict per rule.
+ */
+function measureEntry(entry) {
+  const bare = measureRule(entry);
+  if (entry.typedRegexSource === undefined) return bare;
+  const typed = measureRule({ ...entry, regexSource: entry.typedRegexSource });
+  if (typed.verdict !== bare.verdict) return typed.verdict === 'super-linear' ? typed : bare;
+  return typed.ms_at_200k > bare.ms_at_200k ? typed : bare;
+}
+
 function loadEntries() {
   if (!fs.existsSync(CORE_DIST)) {
     console.error('[redos-sweep] packages/core/dist not found. Run `pnpm build` first.');
@@ -291,7 +303,7 @@ function main() {
   }
 
   const entries = loadEntries();
-  const results = entries.map(measureRule);
+  const results = entries.map(measureEntry);
 
   if (AS_JSON) {
     process.stdout.write(`${JSON.stringify({ results }, null, 2)}\n`);
