@@ -19,12 +19,16 @@ import { SecretScanner, getBuiltinPatternDocEntries } from '../secret-scanner';
  * Bounding the repeat caps the per-start work; where a short prefix also
  * created the start offsets, a token-boundary lookbehind removes them.
  *
- * The budget below is generous relative to the bounded cost (tens of ms) and
- * far below the unbounded cost on these inputs, so CI variance cannot flip it.
+ * All cases but one compare the cost at two sizes, so that the speed of the
+ * machine cancels out. The `jwt-token` case keeps a limit in milliseconds:
+ * without its lookbehind the segment bound still holds the cost linear, only
+ * some 300 times higher, and growth does not show that. The limit is about 80
+ * times the cost now.
  *
- * WHAT THESE TIMING TESTS DO AND DO NOT PROVE. Each timing assertion is
- * mutation-verified: reverting the change it guards makes that assertion fail
- * by a wide margin. The one exception is `jwt-token`, which carries TWO
+ * WHAT THESE TIMING TESTS DO AND DO NOT PROVE. A timing assertion that guards a
+ * fix is mutation-verified: reverting the change makes that assertion fail
+ * by a wide margin. `ssh-private-key` was linear before its bound, so its case
+ * guards against a new cost, not that bound. `jwt-token` carries TWO
  * defences that are not equally testable. This is recorded explicitly because
  * an earlier version of this comment claimed every bound was timing-guarded,
  * and for the `jwt-token` bound that was false:
@@ -45,7 +49,10 @@ import { SecretScanner, getBuiltinPatternDocEntries } from '../secret-scanner';
 describe('ReDoS bounds on built-in patterns', () => {
   const scanner = new SecretScanner();
 
-  const BUDGET_MS = 2000;
+  /** For the jwt-token case only; see the header comment. */
+  const JWT_BUDGET_MS = 2000;
+  const FLOOR_MS = 5;
+  const MAX_GROWTH = 8;
 
   /** Time a full scanContent pass over `input`. */
   const timeScan = (input: string): number => {
@@ -54,12 +61,38 @@ describe('ReDoS bounds on built-in patterns', () => {
     return performance.now() - t0;
   };
 
+  /** The fastest of three scans, after one to warm up. */
+  const best = (input: string): number => {
+    timeScan(input);
+    return Math.min(timeScan(input), timeScan(input), timeScan(input));
+  };
+
+  /**
+   * How many times longer `shape` takes to scan at four times `chars` than at
+   * `chars`: 4 when the cost is linear, 16 when it is quadratic, on a slow
+   * machine as on a fast one. A small time under the floor counts as the floor;
+   * the sizes below keep it well above.
+   */
+  const growth = (shape: (chars: number) => string, chars: number): number =>
+    best(shape(4 * chars)) / Math.max(best(shape(chars)), FLOOR_MS);
+
+  /**
+   * Plain matches, one to a line, to go before an input that the bounded rules
+   * read too fast to time. About 20 ms for 100k, and linear. Growing the input
+   * itself until it takes that long would leave the unbounded form running for
+   * many minutes, where a test should fail.
+   */
+  const lead = (chars: number): string => {
+    const line = 'api_key="weekday-lookup-salt-phrase"\n';
+    return line.repeat(Math.floor(chars / line.length));
+  };
+
   // --- Shape 1: many viable start offsets ---------------------------------
 
-  it('gcp-oauth: a 200k unbroken digit run scans in linear time', () => {
+  it('gcp-oauth: an unbroken digit run scans in linear time', () => {
     // Unbounded `[0-9]+`: 200k measured at 16,563ms. Bounded {1,64}: ~38ms.
-    expect(timeScan('0'.repeat(200_000))).toBeLessThan(BUDGET_MS);
-  }, 30_000);
+    expect(growth(n => `${lead(n)}${'0'.repeat(n / 4)}`, 100_000)).toBeLessThan(MAX_GROWTH);
+  }, 60_000);
 
   it('jwt-token: 2M of packed eyJ scans in linear time (guards the lookbehind)', () => {
     // Packed `eyJ` with no separators: every third character is a candidate
@@ -70,44 +103,44 @@ describe('ReDoS bounds on built-in patterns', () => {
     // and this test would have guarded nothing. At 2M the same mutation costs
     // 6,803ms, a 3.4x margin over budget, while the correct pattern scans the
     // whole 2M in 23ms.
-    expect(timeScan('eyJ'.repeat(666_666))).toBeLessThan(BUDGET_MS);
+    expect(timeScan('eyJ'.repeat(666_666))).toBeLessThan(JWT_BUDGET_MS);
   }, 30_000);
 
   it('ssh-private-key: a long BEGIN + caps/space run scans in linear time', () => {
     // This shape measured linear already (under 2ms at 400k); the bound is
     // hardening that removes the ambiguous overlap, not a fix.
-    expect(timeScan('-----BEGIN ' + 'A '.repeat(100_000))).toBeLessThan(BUDGET_MS);
-  }, 30_000);
+    expect(growth(n => '-----BEGIN ' + 'A '.repeat(n / 2), 4_000_000)).toBeLessThan(MAX_GROWTH);
+  }, 60_000);
 
   // --- Shape 2: adjacent classes, second contains the first's delimiter ----
 
-  // 400k rather than 200k so the UNBOUNDED form is unambiguously over budget:
-  // measured unbounded at 200k these sit at 1.4s to 2.3s, which a 2s budget
-  // would not reliably catch. At 400k the unbounded cost is roughly 4x that.
-  const dsnAdversarial = (scheme: string): string => {
+  // The unbounded form takes 360 ms or more at this size, against about 20 ms
+  // for the lead.
+  const DSN_CHARS = 100_000;
+  const dsnAdversarial = (scheme: string) => (chars: number): string => {
     const unit = `${scheme}a:`;
-    return unit.repeat(Math.floor(400_000 / unit.length));
+    return `${lead(chars)}${unit.repeat(Math.floor(chars / unit.length))}`;
   };
 
   it('postgresql-url: repeated scheme + colon run scans in linear time', () => {
     // Unbounded: 50k=92ms, 100k=361ms, 200k=1,462ms (quadratic).
-    expect(timeScan(dsnAdversarial('postgresql://'))).toBeLessThan(BUDGET_MS);
-  }, 30_000);
+    expect(growth(dsnAdversarial('postgresql://'), DSN_CHARS)).toBeLessThan(MAX_GROWTH);
+  }, 60_000);
 
   it('mysql-url: repeated scheme + colon run scans in linear time', () => {
     // Unbounded: 50k=144ms, 100k=550ms, 200k=2,217ms (quadratic).
-    expect(timeScan(dsnAdversarial('mysql://'))).toBeLessThan(BUDGET_MS);
-  }, 30_000);
+    expect(growth(dsnAdversarial('mysql://'), DSN_CHARS)).toBeLessThan(MAX_GROWTH);
+  }, 60_000);
 
   it('mongodb-url: repeated scheme + colon run scans in linear time', () => {
     // Unbounded: 50k=118ms, 100k=460ms, 200k=1,848ms (quadratic).
-    expect(timeScan(dsnAdversarial('mongodb://'))).toBeLessThan(BUDGET_MS);
-  }, 30_000);
+    expect(growth(dsnAdversarial('mongodb://'), DSN_CHARS)).toBeLessThan(MAX_GROWTH);
+  }, 60_000);
 
   it('redis-url: repeated scheme + colon run scans in linear time', () => {
     // Unbounded: 50k=139ms, 100k=572ms, 200k=2,289ms (quadratic).
-    expect(timeScan(dsnAdversarial('redis://'))).toBeLessThan(BUDGET_MS);
-  }, 30_000);
+    expect(growth(dsnAdversarial('redis://'), DSN_CHARS)).toBeLessThan(MAX_GROWTH);
+  }, 60_000);
 
   // --- Detection must be unchanged by every bound above --------------------
   //

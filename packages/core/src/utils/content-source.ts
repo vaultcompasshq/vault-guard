@@ -708,7 +708,15 @@ export function mergeCopies(blobSides: SecretMatch[][], disk: SecretMatch[]): Se
 }
 
 const MERGE_SEVERITY_RANK: Record<SecretMatch['severity'], number> = { low: 1, medium: 2, high: 3, critical: 4 };
-const mergeRank = (m: SecretMatch): number => MERGE_SEVERITY_RANK[m.severity];
+/**
+ * A name outside the four, which only a caller that skips config validation
+ * can bring in, ranks with critical: a merge must not throw on it, nor report
+ * a lower copy in its place.
+ */
+const mergeRank = (m: SecretMatch): number =>
+  Object.prototype.hasOwnProperty.call(MERGE_SEVERITY_RANK, m.severity)
+    ? MERGE_SEVERITY_RANK[m.severity]
+    : MERGE_SEVERITY_RANK.critical;
 
 /** Positions of one severity, in order; those before `next` are used up. */
 interface PositionQueue {

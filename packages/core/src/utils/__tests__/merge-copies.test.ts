@@ -83,4 +83,24 @@ describe('U14: mergeCopies keeps the higher-severity copy', () => {
     const out = mergeCopies([[m('critical', 'index', { stage: 2 })], [m('critical', 'index', { stage: 3 })]], []);
     expect(out.map(x => x.stage)).toEqual([2]);
   });
+
+  // The types rule these out, but a caller of the library that skips config
+  // validation can hand the scanner any string. The second is a name every
+  // plain object has.
+  describe.each(['urgent', 'constructor'])('a severity that is none of the four: %s', name => {
+    const odd = name as SecretMatch['severity'];
+
+    it('pairs without a throw and is not merged away into a lower copy, on either side', () => {
+      const blobOdd = mergeCopies([[m(odd, 'index')]], [m('low', 'worktree', { demotion: demoted })]);
+      expect(blobOdd.map(x => [x.severity, x.source])).toEqual([[name, 'index']]);
+      const diskOdd = mergeCopies([[m('high', 'index')]], [m(odd, 'worktree')]);
+      expect(diskOdd.map(x => [x.severity, x.source])).toEqual([[name, 'worktree']]);
+    });
+
+    it('ties with critical, so the earlier copy is kept, and a lower open copy is paired first', () => {
+      expect(mergeCopies([[m('critical', 'index')]], [m(odd, 'worktree')]).map(x => x.severity)).toEqual(['critical']);
+      const out = mergeCopies([[m(odd, 'index', { line: 1 }), m('low', 'index', { line: 2 })]], [m('critical', 'worktree', { line: 3 })]);
+      expect(out.map(x => [x.severity, x.line])).toEqual([[name, 1], ['critical', 3]]);
+    });
+  });
 });
