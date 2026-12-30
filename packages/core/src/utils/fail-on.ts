@@ -46,13 +46,28 @@ export function isFailOnThreshold(v: unknown): v is FailOnThreshold {
   return typeof v === 'string' && (FAIL_ON_VALUES as readonly string[]).includes(v);
 }
 
-/** True when `severity` is at or above the gate `threshold`. */
+/**
+ * A severity as a number from 1 (low) to 4 (critical), to compare two by. A
+ * name outside the four, which only a caller that skips config validation can
+ * bring in, ranks with critical: a finding nobody can place must block, not
+ * pass. An own-property check, since every object has a `constructor`.
+ */
+export function severityRank(severity: SecretMatch['severity']): number {
+  return Object.prototype.hasOwnProperty.call(SEVERITY_RANK, severity)
+    ? SEVERITY_RANK[severity]
+    : SEVERITY_RANK.critical;
+}
+
+/**
+ * True when `severity` is at or above the gate `threshold`. A severity outside
+ * the four is, at every threshold but `none`: see {@link severityRank}.
+ */
 export function meetsFailThreshold(
   severity: SecretMatch['severity'],
   threshold: FailOnThreshold,
 ): boolean {
   if (threshold === 'none') return false;
-  return SEVERITY_RANK[severity] >= SEVERITY_RANK[threshold];
+  return severityRank(severity) >= SEVERITY_RANK[threshold];
 }
 
 /**

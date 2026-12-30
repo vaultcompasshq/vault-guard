@@ -13,6 +13,7 @@ import {
 } from '../utils/data-shape';
 import { VaultGuardConfig } from '../config';
 import { shannonEntropy, DEFAULT_ENTROPY_THRESHOLD } from '../utils/entropy';
+import { severityRank } from '../utils/fail-on';
 import { isPlaceholderSecret, isNonSecretConnectionString, isSampleJwt, isRedactedTemplateValue, isEnvVarNameToken, isCodeIdentifierReference, isPasswordHash, isPemHeaderWithoutBody, isSequentialRunPlaceholder, isShortDockerPatExample } from '../utils/placeholder';
 import { applyPathAwareSeverity } from '../utils/path-severity';
 import { contextPathFor } from '../utils/path-parts';
@@ -454,16 +455,6 @@ export function getBuiltinPatternDocEntries(): BuiltinPatternDocEntry[] {
     regexFlags: entry.regex.flags,
   }));
 }
-
-// ---------------------------------------------------------------------------
-// Severity ranking (higher = worse)
-// ---------------------------------------------------------------------------
-const SEVERITY_RANK: Record<SecretMatch['severity'], number> = {
-  critical: 4,
-  high:     3,
-  medium:   2,
-  low:      1,
-};
 
 // ---------------------------------------------------------------------------
 // SecretScanner
@@ -1200,8 +1191,8 @@ export class SecretScanner {
         const overlaps = cStart < eEnd && eStart < cEnd;
         if (!overlaps) continue;
 
-        const existingRank = SEVERITY_RANK[existing.severity];
-        const candidateRank = SEVERITY_RANK[candidate.severity];
+        const existingRank = severityRank(existing.severity);
+        const candidateRank = severityRank(candidate.severity);
 
         if (candidateRank > existingRank) {
           // Candidate is more severe -- replace existing.

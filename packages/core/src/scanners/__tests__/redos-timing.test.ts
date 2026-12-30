@@ -26,9 +26,20 @@ import { SecretScanner, getBuiltinPatternDocEntries } from '../secret-scanner';
  * times the cost now.
  *
  * WHAT THESE TIMING TESTS DO AND DO NOT PROVE. A timing assertion that guards a
- * fix is mutation-verified: reverting the change makes that assertion fail
- * by a wide margin. `ssh-private-key` was linear before its bound, so its case
- * guards against a new cost, not that bound. `jwt-token` carries TWO
+ * fix is mutation-verified, except where noted here: reverting the change makes
+ * that assertion fail by a wide margin. `ssh-private-key` was linear before its bound, so its case
+ * guards against a new cost, not that bound.
+ *
+ * Each of the four DSN rules carries TWO defences, and its case guards "bounds
+ * or lookaheads", not either one alone: the `{..,256}` bounds, and the
+ * `(?!\/\/)` and `(?!:\/\/)` lookaheads, which stop a password from running
+ * into the next scheme. Measured for `mysql-url`: with its three bounds removed
+ * and the lookaheads kept, the case still passes, at a growth of 4.28; with
+ * both removed it fails, at 15.50. For `postgresql-url`, `mongodb-url` and
+ * `redis-url` the same is inferred from their having the same user and password
+ * parts, not measured.
+ *
+ * `jwt-token` also carries TWO
  * defences that are not equally testable. This is recorded explicitly because
  * an earlier version of this comment claimed every bound was timing-guarded,
  * and for the `jwt-token` bound that was false:
@@ -90,7 +101,8 @@ describe('ReDoS bounds on built-in patterns', () => {
   // --- Shape 1: many viable start offsets ---------------------------------
 
   it('gcp-oauth: an unbroken digit run scans in linear time', () => {
-    // Unbounded `[0-9]+`: 200k measured at 16,563ms. Bounded {1,64}: ~38ms.
+    // 25k digits, then 100k, each after a lead-in four times as long. An
+    // unbounded `[0-9]+` is quadratic on the digits.
     expect(growth(n => `${lead(n)}${'0'.repeat(n / 4)}`, 100_000)).toBeLessThan(MAX_GROWTH);
   }, 60_000);
 
@@ -114,8 +126,11 @@ describe('ReDoS bounds on built-in patterns', () => {
 
   // --- Shape 2: adjacent classes, second contains the first's delimiter ----
 
-  // The unbounded form takes 360 ms or more at this size, against about 20 ms
-  // for the lead.
+  // The times in the four cases below are of each rule's original form, which
+  // had neither the bounds nor the lookaheads, on the repeated scheme alone. At
+  // this size that form takes 360 ms or more, against about 20 ms for the lead.
+  // A rule that loses its bounds and keeps its lookaheads is not caught here;
+  // see the header comment.
   const DSN_CHARS = 100_000;
   const dsnAdversarial = (scheme: string) => (chars: number): string => {
     const unit = `${scheme}a:`;
@@ -123,22 +138,22 @@ describe('ReDoS bounds on built-in patterns', () => {
   };
 
   it('postgresql-url: repeated scheme + colon run scans in linear time', () => {
-    // Unbounded: 50k=92ms, 100k=361ms, 200k=1,462ms (quadratic).
+    // Neither defence: 50k=92ms, 100k=361ms, 200k=1,462ms (quadratic).
     expect(growth(dsnAdversarial('postgresql://'), DSN_CHARS)).toBeLessThan(MAX_GROWTH);
   }, 60_000);
 
   it('mysql-url: repeated scheme + colon run scans in linear time', () => {
-    // Unbounded: 50k=144ms, 100k=550ms, 200k=2,217ms (quadratic).
+    // Neither defence: 50k=144ms, 100k=550ms, 200k=2,217ms (quadratic).
     expect(growth(dsnAdversarial('mysql://'), DSN_CHARS)).toBeLessThan(MAX_GROWTH);
   }, 60_000);
 
   it('mongodb-url: repeated scheme + colon run scans in linear time', () => {
-    // Unbounded: 50k=118ms, 100k=460ms, 200k=1,848ms (quadratic).
+    // Neither defence: 50k=118ms, 100k=460ms, 200k=1,848ms (quadratic).
     expect(growth(dsnAdversarial('mongodb://'), DSN_CHARS)).toBeLessThan(MAX_GROWTH);
   }, 60_000);
 
   it('redis-url: repeated scheme + colon run scans in linear time', () => {
-    // Unbounded: 50k=139ms, 100k=572ms, 200k=2,289ms (quadratic).
+    // Neither defence: 50k=139ms, 100k=572ms, 200k=2,289ms (quadratic).
     expect(growth(dsnAdversarial('redis://'), DSN_CHARS)).toBeLessThan(MAX_GROWTH);
   }, 60_000);
 

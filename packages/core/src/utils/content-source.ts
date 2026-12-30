@@ -14,6 +14,7 @@ import {
   isLfsPointer,
   type BinaryFamily,
 } from './binary-type';
+import { severityRank } from './fail-on';
 import { spawnGitSync } from './git-exec';
 import { applyPathAwareSeverity } from './path-severity';
 import { defaultScanClock, timeSpan, type ClockMeasure, type ScanClock } from './scan-clock';
@@ -707,16 +708,12 @@ export function mergeCopies(blobSides: SecretMatch[][], disk: SecretMatch[]): Se
   return [...blob, ...kept];
 }
 
-const MERGE_SEVERITY_RANK: Record<SecretMatch['severity'], number> = { low: 1, medium: 2, high: 3, critical: 4 };
 /**
- * A name outside the four, which only a caller that skips config validation
- * can bring in, ranks with critical: a merge must not throw on it, nor report
- * a lower copy in its place.
+ * A name outside the four ranks with critical ({@link severityRank}), as it
+ * does at the gate: a merge must not throw on it, nor report a lower copy,
+ * which might not block, in its place.
  */
-const mergeRank = (m: SecretMatch): number =>
-  Object.prototype.hasOwnProperty.call(MERGE_SEVERITY_RANK, m.severity)
-    ? MERGE_SEVERITY_RANK[m.severity]
-    : MERGE_SEVERITY_RANK.critical;
+const mergeRank = (m: SecretMatch): number => severityRank(m.severity);
 
 /** Positions of one severity, in order; those before `next` are used up. */
 interface PositionQueue {
