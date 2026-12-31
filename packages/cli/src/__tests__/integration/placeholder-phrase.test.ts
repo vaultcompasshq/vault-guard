@@ -32,7 +32,7 @@ describe('placeholder-phrase demotion through the CLI', () => {
     initRepo(d);
     write(d, 'src/ok.ts', 'export const ok = 1;\n');
     commitAll(d, 'base');
-    git(d, ['tag', 'base']);
+    git(d, ['branch', 'base']);
     for (const [rel, data] of Object.entries(files)) write(d, rel, data);
     if (mode === 'staged') git(d, ['add', '-A', '-f']);
     else commitAll(d, 'head');

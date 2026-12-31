@@ -296,6 +296,31 @@ function main() {
     );
   }
   lines.push('');
+  lines.push('## Typed assignments');
+  lines.push('');
+  lines.push(
+    'The rules below also read an assignment with a type written between the name and the value, such as ' +
+      '`const API_KEY: &str = "..."` or `var apiKey string = "..."`. Each has a second pattern for it, with the same ' +
+      'flags, severity, entropy gate and value filters as its row above. The name, the type and the equals sign have to be ' +
+      'on one line; the value is on that line, or on the next one if that line starts with its quote and no colon ' +
+      'follows the closing one. The type may be at most 40 characters with no comma, colon, semicolon, parenthesis, brace, equals sign or double quote in it; a single quote counts only as the start of a Rust ' +
+      'lifetime (`&\'static str`).',
+  );
+  lines.push('');
+  lines.push(
+    'A match of a second pattern is reported only where it overlaps no finding of any first pattern, so it adds findings ' +
+      'and never moves, replaces or groups one. It is also dropped where the same rule\'s first pattern matched its value, ' +
+      'so a value that a filter declined there is not judged a second time. A finding from a second pattern is listed on ' +
+      'its own and never joins a display group.',
+  );
+  lines.push('');
+  lines.push('| ID | Regex source |');
+  lines.push('| --- | --- |');
+  for (const e of entries) {
+    if (e.typedRegexSource === undefined) continue;
+    lines.push(`| \`${escapeMdCell(e.id)}\` | \`${escapeMdCell(e.typedRegexSource)}\` |`);
+  }
+  lines.push('');
 
   const outPath = path.join(__dirname, '..', 'docs', 'RULES.md');
   fs.mkdirSync(path.dirname(outPath), { recursive: true });

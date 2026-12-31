@@ -34,6 +34,13 @@ import {
 
 interface PatternEntry {
   regex: RegExp;
+  /**
+   * A second pattern for the same rule, reading a type annotation between the
+   * name and the value (see {@link withTypedForm}). It never replaces `regex`: its
+   * matches are reported only where they overlap nothing the bare patterns
+   * found (see {@link SecretScanner.scanContent}).
+   */
+  typedRegex?: RegExp;
   severity: SecretMatch['severity'];
   /**
    * True when the match text contains the secret itself, so a digest of it
@@ -66,6 +73,101 @@ interface PatternEntry {
    * `.env.example`, and test fixtures.
    */
   connectionString?: boolean;
+}
+
+/**
+ * What sits between a key name and its value when a type is written after the
+ * name. The name-anchored rules (`api_key = "..."`, `AWS_SECRET_ACCESS_KEY:
+ * ...`) have a bare pattern, which wants the value straight after `:` or `=`,
+ * and a second one built from it with this in place of the separator. Two
+ * alternatives:
+ *
+ *   1. A colon, an annotation of at most 40 characters, then `=`, as in
+ *      `const API_KEY: &str = "..."` (Rust), `apiKey: string | undefined =
+ *      "..."` (TypeScript), `api_key: Final[str] = "..."` (Python),
+ *      `val apiKey: String? = "..."` (Kotlin, Swift, Scala). With an empty
+ *      annotation it is also Go's `apiKey := "..."`.
+ *   2. Go's `var apiKey string = "..."`, where the type follows the name with
+ *      no colon. Only the literal word `string`, because an open "any word,
+ *      then `=`" would read prose as a declaration.
+ *
+ * The name, the type and the `=` are on one line: whitespace up to the `=` is
+ * `[ \t]`, so a YAML key or a line of prose cannot pair with an assignment
+ * further down. After the `=` one line break is accepted, because formatters
+ * move a long value to the next line, but only when that line starts with a
+ * quote and the quoted text is not a key, that is, no colon follows it. Without
+ * those two, a short base64 value that ends in `=` would take the key on the
+ * next line of a YAML file for its value.
+ *
+ * An annotation holds the characters a type is written with and nothing that
+ * ends one: no `:` (one colon only, so `std::` paths and a second `key: value`
+ * pair are out), no `,` `;` `(` `)` `{` `}` (it cannot cross into the next
+ * parameter, statement, call or object member), no `"` and no `=` (it cannot
+ * step over a double-quoted value or a comparison). A single quote is accepted
+ * only where a Rust lifetime starts: after `&` or `<`, before a name that a
+ * space, `>` or `[` ends. That keeps `&'static str` and `&'static[u8]` and drops
+ * `'x'`. After the `=` the rule still demands its own value shape.
+ *
+ * Cost: one bounded repeat of two alternatives that share no character,
+ * followed by a literal neither contains, so each candidate start takes at most
+ * 40 steps with a bounded lookahead at each, and the starts are the occurrences
+ * of the key name. The Go alternative opens with a lookbehind and not with its
+ * own whitespace repeat, because a second repeat next to the one before it
+ * would make a long run of spaces quadratic. The two whitespace repeats after
+ * the `=` are kept apart by the line break, which neither can match. The check
+ * for a key reads at most 253 characters (the longest key a Kubernetes Secret
+ * takes), then one run of spaces.
+ */
+const TYPED_SEPARATOR =
+  String.raw`[ \t]*(?:[?!]?:(?:[\w&<>\[\]|?. \t]|(?<=[&<])'(?=[A-Za-z_]\w{0,30}[ \t>\[])){0,40}=|(?<=[ \t])string[ \t]*=)[ \t]*(?:\r?\n[ \t]*(?=["'](?![^"'\n]{1,253}["'][ \t]*:)))?`;
+
+/** The separator of a bare name-anchored pattern, as it reads in `RegExp#source`. */
+const BARE_SEPARATOR = /\\s\*\[(?::=|=:)\]\\s\*/;
+
+/**
+ * A bare name-anchored pattern together with its typed form: the same name and
+ * the same value, with {@link TYPED_SEPARATOR} between them. Derived rather
+ * than written out so the two cannot come to disagree about either. The value
+ * has to be a group that ends the pattern: {@link SecretScanner.scanContent}
+ * works out where a typed value starts from the length of that group.
+ */
+function withTypedForm(regex: RegExp): Pick<PatternEntry, 'regex' | 'typedRegex'> {
+  const parts = regex.source.split(BARE_SEPARATOR);
+  if (parts.length !== 2) throw new Error(`no single bare separator in ${regex.source}`);
+  if (!/^[^()]*\([^()]*\)$/.test(parts[1])) throw new Error(`the value does not end ${regex.source}`);
+  return { regex, typedRegex: new RegExp(parts.join(TYPED_SEPARATOR), regex.flags) };
+}
+
+/** The union of a set of spans, for asking whether another span overlaps any of them. */
+class SpanSet {
+  private readonly starts: number[] = [];
+  private readonly ends: number[] = [];
+
+  /** `spans` in any order; each is half open and not empty. */
+  constructor(spans: ReadonlyArray<{ offset: number; matchLength: number }>) {
+    for (const s of [...spans].sort((a, b) => a.offset - b.offset)) {
+      const end = s.offset + s.matchLength;
+      const last = this.ends.length - 1;
+      if (last >= 0 && s.offset <= this.ends[last]) this.ends[last] = Math.max(this.ends[last], end);
+      else {
+        this.starts.push(s.offset);
+        this.ends.push(end);
+      }
+    }
+  }
+
+  overlaps(span: { offset: number; matchLength: number }): boolean {
+    // The first member that ends after the span starts is the only candidate:
+    // members are disjoint and sorted, so any later one starts later still.
+    let lo = 0;
+    let hi = this.ends.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.ends[mid] > span.offset) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo < this.starts.length && this.starts[lo] < span.offset + span.matchLength;
+  }
 }
 
 /**
@@ -112,11 +214,11 @@ const BUILTIN_PATTERNS: ReadonlyMap<string, PatternEntry> = new Map([
   ['openrouter',     { regex: /sk-or-v1-[a-f0-9]{64}/g,                                          severity: 'critical', valueBearing: true }],
   ['xai',            { regex: /(?<![A-Za-z0-9_-])xai-[a-zA-Z0-9]{80}/g,                          severity: 'critical', valueBearing: true }],
   ['perplexity',     { regex: /(?<![A-Za-z0-9_-])pplx-[a-zA-Z0-9]{40,}/g,                        severity: 'critical', valueBearing: true }],
-  ['mistral',        { regex: /(?:mistral_api_key|MISTRAL_API_KEY)\s*[=:]\s*["']?([a-zA-Z0-9]{32})/g, severity: 'critical', valueBearing: true }],
-  ['together-ai',    { regex: /(?:together_api_key|TOGETHER_API_KEY)\s*[=:]\s*["']?([a-f0-9]{64})/g,  severity: 'critical', valueBearing: true }],
+  ['mistral',        { ...withTypedForm(/(?:mistral_api_key|MISTRAL_API_KEY)\s*[=:]\s*["']?([a-zA-Z0-9]{32})/g), severity: 'critical', valueBearing: true }],
+  ['together-ai',    { ...withTypedForm(/(?:together_api_key|TOGETHER_API_KEY)\s*[=:]\s*["']?([a-f0-9]{64})/g),  severity: 'critical', valueBearing: true }],
   ['fireworks-ai',   { regex: /(?<![A-Za-z0-9_-])fw_[a-zA-Z0-9]{24,}/g,                          severity: 'critical', valueBearing: true }],
   ['langsmith',      { regex: /lsv2_(?:pt|sk)_[a-f0-9]{32}_[a-f0-9]{10}/g,                       severity: 'critical', valueBearing: true }],
-  ['deepseek',       { regex: /(?:deepseek_api_key|DEEPSEEK_API_KEY)\s*[=:]\s*["']?(sk-[a-f0-9]{32})/g, severity: 'critical', valueBearing: true }],
+  ['deepseek',       { ...withTypedForm(/(?:deepseek_api_key|DEEPSEEK_API_KEY)\s*[=:]\s*["']?(sk-[a-f0-9]{32})/g), severity: 'critical', valueBearing: true }],
 
   // --- Payment processors ---
   // NOTE: `sk_live_` / `sk_test_` are not unique to Stripe -- Clerk uses the
@@ -133,7 +235,7 @@ const BUILTIN_PATTERNS: ReadonlyMap<string, PatternEntry> = new Map([
   ['aws-access',          { regex: /AKIA[0-9A-Z]{16}/g,                                          severity: 'critical', valueBearing: true }],
   // Context-anchored AWS secret: only flags values that appear on the same
   // line as the canonical env-var / config-key name.
-  ['aws-secret-context',  { regex: /(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY)\s*[=:]\s*["']?([a-zA-Z0-9/+]{40})/gi, severity: 'critical', valueBearing: true }],
+  ['aws-secret-context',  { ...withTypedForm(/(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY)\s*[=:]\s*["']?([a-zA-Z0-9/+]{40})/gi), severity: 'critical', valueBearing: true }],
   // Header-only: the match is the fixed JSON type field that names a service
   // account, not the key, so it is not value-bearing.
   ['gcp-service-account', { regex: /"type":\s*"service_account"/g,                               severity: 'critical', valueBearing: false }],
@@ -216,7 +318,7 @@ const BUILTIN_PATTERNS: ReadonlyMap<string, PatternEntry> = new Map([
   ['planetscale',      { regex: /pscale_(?:tkn|pw)_[a-zA-Z0-9_-]{32,}/g,                        severity: 'critical', valueBearing: true }],
   ['doppler-token',    { regex: /dp\.(?:pt|st|sa|scim|audit)\.[a-zA-Z0-9]{40,}/g,               severity: 'critical', valueBearing: true }],
   ['databricks-token', { regex: /(?<![A-Za-z0-9_-])dapi[a-f0-9]{32}/g,                          severity: 'critical', valueBearing: true }],
-  ['cloudflare-token', { regex: /(?:cloudflare_api_token|CLOUDFLARE_API_TOKEN)\s*[=:]\s*["']?([a-zA-Z0-9_-]{40})/g, severity: 'critical', valueBearing: true }],
+  ['cloudflare-token', { ...withTypedForm(/(?:cloudflare_api_token|CLOUDFLARE_API_TOKEN)\s*[=:]\s*["']?([a-zA-Z0-9_-]{40})/g), severity: 'critical', valueBearing: true }],
 
   // --- SaaS / productivity ---
   ['notion-token',   { regex: /(?<![A-Za-z0-9_-])(?:ntn_[a-zA-Z0-9]{40,}|secret_[a-zA-Z0-9]{43})/g, severity: 'critical', valueBearing: true }],
@@ -275,12 +377,12 @@ const BUILTIN_PATTERNS: ReadonlyMap<string, PatternEntry> = new Map([
   // Generic patterns -- entropy-gated AND placeholder-filtered (aggressive) to
   // suppress false positives on documentation samples and unit-test fixtures.
   ['bearer-token',   { regex: /Bearer [a-zA-Z0-9_-]{20,}/g,                                     severity: 'high',   minEntropy: 3.5, aggressivePlaceholder: true, valueBearing: true }],
-  ['api-key-generic',{ regex: /api[_-]?key["']?\s*[:=]\s*["']?([a-zA-Z0-9_-]{20,})/gi,         severity: 'high',   minEntropy: 3.5, aggressivePlaceholder: true, valueBearing: true }],
-  ['secret-generic', { regex: /secret["']?\s*[:=]\s*["']?([a-zA-Z0-9_-]{20,})/gi,               severity: 'high',   minEntropy: 3.5, aggressivePlaceholder: true, valueBearing: true }],
+  ['api-key-generic',{ ...withTypedForm(/api[_-]?key["']?\s*[:=]\s*["']?([a-zA-Z0-9_-]{20,})/gi), severity: 'high',   minEntropy: 3.5, aggressivePlaceholder: true, valueBearing: true }],
+  ['secret-generic', { ...withTypedForm(/secret["']?\s*[:=]\s*["']?([a-zA-Z0-9_-]{20,})/gi),       severity: 'high',   minEntropy: 3.5, aggressivePlaceholder: true, valueBearing: true }],
   // Negative lookbehind prevents matching when `password` is a suffix of a
   // compound identifier (e.g. `email-reset-password`, `changePassword`).
   // Only standalone assignments trigger -- `password =`, `password:`, etc.
-  ['password-in-code',{ regex: /(?<![a-zA-Z0-9_-])password["']?\s*[:=]\s*["']([a-zA-Z0-9_\-!@#$%^&*]{12,})/gi, severity: 'high', minEntropy: 3.2, aggressivePlaceholder: true, valueBearing: true }],
+  ['password-in-code',{ ...withTypedForm(/(?<![a-zA-Z0-9_-])password["']?\s*[:=]\s*["']([a-zA-Z0-9_\-!@#$%^&*]{12,})/gi), severity: 'high', minEntropy: 3.2, aggressivePlaceholder: true, valueBearing: true }],
 ]);
 
 /**
@@ -448,6 +550,13 @@ export interface BuiltinPatternDocEntry {
   minEntropy?: number;
   regexSource: string;
   regexFlags: string;
+  /**
+   * Source of the rule's second pattern, for a type written between the name
+   * and the value; same flags. Present only on the rules that have one. Its
+   * matches are reported only where they overlap nothing the bare patterns
+   * found.
+   */
+  typedRegexSource?: string;
   /** See {@link PatternEntry.valueBearing}. */
   valueBearing: boolean;
 }
@@ -461,6 +570,7 @@ export function getBuiltinPatternDocEntries(): BuiltinPatternDocEntry[] {
     ...(entry.minEntropy !== undefined ? { minEntropy: entry.minEntropy } : {}),
     regexSource: entry.regex.source,
     regexFlags: entry.regex.flags,
+    ...(entry.typedRegex ? { typedRegexSource: entry.typedRegex.source } : {}),
   }));
 }
 
@@ -645,14 +755,26 @@ export class SecretScanner {
     // on one value count once. Recorded only when the caller asked.
     const placeholderRaw: Array<{ line: number; offset: number }> | null = opts?.placeholderSkips ? [] : null;
 
-    // Fresh `RegExp` per invocation so concurrent or interleaved `scanContent`
-    // calls (e.g. across `await` in a worker pool) never share `lastIndex`.
-    const patternsForRun = new Map<string, PatternEntry>();
-    for (const [k, v] of this.patterns) {
-      patternsForRun.set(k, {
-        ...v,
-        regex: new RegExp(v.regex.source, v.regex.flags),
-      });
+    // Findings of the typed patterns, kept apart from `raw` to the end so that
+    // nothing below can let one of them touch a finding of a bare pattern.
+    const typedRaw: SecretMatch[] = [];
+    const typedSuppressed: SecretMatch[] = [];
+    // Every match of the bare pattern of a rule that also has a typed one,
+    // including the matches a later filter declined. A typed match whose value
+    // one of them reached is dropped.
+    const bareSpans = new Map<string, Array<{ offset: number; matchLength: number }>>();
+
+    // Every bare pattern runs before any typed one. Fresh `RegExp` per
+    // invocation so concurrent or interleaved `scanContent` calls (e.g. across
+    // `await` in a worker pool) never share `lastIndex`.
+    const patternsForRun: Array<{ type: string; entry: PatternEntry; regex: RegExp; typed: boolean }> = [];
+    for (const [type, entry] of this.patterns) {
+      patternsForRun.push({ type, entry, regex: new RegExp(entry.regex.source, entry.regex.flags), typed: false });
+    }
+    for (const [type, entry] of this.patterns) {
+      if (!entry.typedRegex) continue;
+      bareSpans.set(type, []);
+      patternsForRun.push({ type, entry, regex: new RegExp(entry.typedRegex.source, entry.typedRegex.flags), typed: true });
     }
 
     // Facts about the whole file, or a whole line of it, that a check below
@@ -666,7 +788,8 @@ export class SecretScanner {
     let searchConfigLine = 0;
     let searchConfigAnswer = false;
     const namesSearchConfig = (line: number, text: string): boolean => {
-      // The last line only: a rule's matches come in order.
+      // The last line only: the matches of one pattern come in order, and a
+      // rule has at most two patterns, so a line is read at most twice a rule.
       if (line !== searchConfigLine) {
         searchConfigAnswer = lineNamesSearchConfig(text);
         searchConfigLine = line;
@@ -674,15 +797,27 @@ export class SecretScanner {
       return searchConfigAnswer;
     };
 
-    for (const [type, entry] of patternsForRun) {
-      const { regex, severity, minEntropy, aggressivePlaceholder, connectionString, valueBearing } =
-        entry;
+    for (const { type, entry, regex, typed } of patternsForRun) {
+      const { severity, minEntropy, aggressivePlaceholder, connectionString, valueBearing } = entry;
+      const spans = bareSpans.get(type);
+      const bareMatches = typed && spans ? new SpanSet(spans) : undefined;
       regex.lastIndex = 0;
 
       let match: RegExpExecArray | null;
       while ((match = regex.exec(content)) !== null) {
         const rawValue = match[1] ?? match[0];
         const fullMatch = match[0];
+
+        if (bareMatches) {
+          // The rule's bare pattern already read this value, and a filter may
+          // have declined it: no second try. A bare match that stops before the
+          // value read something else, such as a long type name, and does not
+          // count here; if it was reported, `taken` below drops this match.
+          const valueStart = match.index + fullMatch.length - rawValue.length;
+          if (bareMatches.overlaps({ offset: valueStart, matchLength: rawValue.length })) continue;
+        } else {
+          spans?.push({ offset: match.index, matchLength: fullMatch.length });
+        }
 
         // Ahead of the entropy gate on purpose. Shannon entropy ignores
         // character order, so a hand-typed alphabet run scores near the maximum
@@ -811,7 +946,7 @@ export class SecretScanner {
           // A genuine finding (it passed every filter above) hidden only by an
           // ignore directive. Record it for the caller's tally before dropping.
           if (suppressedByDirective) {
-            suppressedByDirective.push({
+            (typed ? typedSuppressed : suppressedByDirective).push({
               type,
               value: this.maskValue(fullMatch),
               line,
@@ -824,7 +959,7 @@ export class SecretScanner {
           continue;
         }
 
-        raw.push({
+        (typed ? typedRaw : raw).push({
           type,
           value: this.maskValue(fullMatch),
           line,
@@ -856,7 +991,11 @@ export class SecretScanner {
       // Dedupe with the same overlap rules used for reported findings so two
       // patterns matching one secret on an ignored line count as one hidden
       // finding, not two.
-      const hidden = this.deduplicateMatches(suppressedByDirective);
+      let hidden = this.deduplicateMatches(suppressedByDirective);
+      if (typedSuppressed.length > 0) {
+        const seen = new SpanSet([...raw, ...suppressedByDirective]);
+        hidden = hidden.concat(this.deduplicateMatches(typedSuppressed.filter(m => !seen.overlaps(m))));
+      }
       opts.ignoreHits.count += hidden.length;
       for (const m of hidden) opts.ignoreHits.lines.push(m.line);
       opts.ignoreHits.criticalVendorAnchored =
@@ -868,12 +1007,28 @@ export class SecretScanner {
     // matches sees the rules' declared severities, exactly as it did before
     // in-file test context existed. The content demotion runs after both, for
     // the same reason, and returns what dedupe displaced from a winner it
-    // demoted (design 2026-10-17 data files, section 4.4).
-    const { kept, displaced } = this.deduplicateTracked(raw);
-    const tested = this.applyInlineTestSeverity(kept, content, opts?.filePath);
-    const demoted = this.applyContentDemotion(tested, displaced, content, opts?.filePath);
-    const bound = this.bindLines(demoted, kept, displaced, content, lineIndex);
-    return this.assignGroupSlots(bound, content);
+    // demoted (design 2026-10-17 data files, section 4.4). Last, each match is
+    // bound to its line, from what this same dedupe kept and displaced.
+    const settle = (matches: SecretMatch[]): SecretMatch[] => {
+      const { kept, displaced } = this.deduplicateTracked(matches);
+      const tested = this.applyInlineTestSeverity(kept, content, opts?.filePath);
+      const demoted = this.applyContentDemotion(tested, displaced, content, opts?.filePath);
+      return this.bindLines(demoted, kept, displaced, content, lineIndex);
+    };
+
+    // What the bare patterns report is computed from the bare patterns alone,
+    // so it is the same list whether or not any rule has a typed form.
+    const found = this.assignGroupSlots(settle(raw), content);
+    if (typedRaw.length === 0) return found;
+
+    // A typed finding is then added only where it overlaps no finding of any
+    // bare pattern, dedupe losers included. The spans are disjoint, so sorting
+    // cannot reorder `found`. Typed findings take no group slot: one that did
+    // could join a group of bare findings, or lift them over its threshold.
+    const taken = new SpanSet(raw);
+    const added = settle(typedRaw.filter(m => !taken.overlaps(m)));
+    if (added.length === 0) return found;
+    return [...found, ...added].sort((a, b) => a.offset - b.offset);
   }
 
   /**
