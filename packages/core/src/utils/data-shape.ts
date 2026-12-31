@@ -1,4 +1,4 @@
-import type { ContentDemotion, GroupSlot } from '../types';
+import type { EncodedPayloadDemotion, GroupSlot } from '../types';
 import { BINARY_TYPES, FrozenMap, SNIFF_BYTES, confirmsBareRun, confirmsBinary } from './binary-type';
 
 /**
@@ -110,7 +110,7 @@ export interface RunSpan {
   end: number;
 }
 
-type RunVerdict = Omit<ContentDemotion, 'from' | 'run_length'> | null;
+type RunVerdict = Omit<EncodedPayloadDemotion, 'from' | 'run_length'> | null;
 
 interface RunEntry extends RunSpan {
   /** C4 for this run, decided once: undefined until asked. */
@@ -263,7 +263,7 @@ export function encodedPayloadDemotion(
   text: string,
   match: { offset: number; matchLength: number },
   index: RunIndex = new RunIndex(text),
-): Omit<ContentDemotion, 'from'> | undefined {
+): Omit<EncodedPayloadDemotion, 'from'> | undefined {
   const start = match.offset;
   const end = start + match.matchLength;
   // The cheap form of C2 first: an alphabet character on each side.

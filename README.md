@@ -337,6 +337,13 @@ cell, in a plaintext `data:` URI, at the end of a payload, or in a payload
 that decodes to text keeps its full severity. `--fail-on low` blocks on
 these too.
 
+The other downgrade made on content is for `api-key-generic` and
+`secret-generic` only: a value that says in listed words that it is not a
+credential (`stated-openly-not-a-credential`) and stands alone on its line is
+reported at `low`, with the reason. A value with `not-a-real` in it, written
+with hyphens, is not reported at all: that is one of the placeholder markers
+behind `run.placeholder_skips`. `docs/RULES.md` has the conditions.
+
 Many matches of one rule in one column of a delimited data file, or on very
 long lines, are printed as one grouped line with a count. They are still
 separate findings in JSON and SARIF, each counts toward `blocking_matches`,
@@ -968,12 +975,17 @@ what was scanned", not "nothing there".
 **Fields added in 1.12.0**, all additive, and the four `run` counts always
 present, zero included:
 
-- `run.demoted_matches` and `run.demoted_by_reason` (`data-uri-binary-payload`
-  and `base64-binary-run`, both keys present): matches lowered to `low` because
-  they sit inside encoded media. Each such match carries a `demotion` record
-  (`from`, `reason`, `family`, `format`, `media_type` for a `data:` URI, and
-  `run_length`); its `severity` is already the demoted one, so the gate and
-  `blocking_matches` read it as they read any other.
+- `run.demoted_matches` and `run.demoted_by_reason` (`data-uri-binary-payload`,
+  `base64-binary-run` and `placeholder-phrase`, all three keys always present;
+  1.15.x and earlier write the first two only): matches lowered to `low`
+  because of their content. Each carries a `demotion` record; its `severity` is
+  already the demoted one, so the gate and `blocking_matches` read it as they
+  read any other. The first two reasons are for a match inside encoded media,
+  and the record has `from`, `reason`, `family`, `format`, `media_type` for a
+  `data:` URI, and `run_length`. `placeholder-phrase` is for an
+  `api-key-generic` or `secret-generic` value that says in words that it is not
+  a credential (see `docs/RULES.md`), and the record has `from` and `reason`
+  only.
 - `run.match_groups` and `run.grouped_matches`: groups formed in data files,
   and the matches in them. A member keeps its own entry in `results[].matches[]`
   and gains `group_id`; the file gains `results[].groups`. Grouping is
