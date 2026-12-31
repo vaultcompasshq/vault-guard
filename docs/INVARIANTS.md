@@ -2162,7 +2162,7 @@ and deduplicate matches; no output carries it. The raw matched text rides
 on the match under a symbol, inside a holder that JSON and `util.inspect`
 do not show. The `vg-fp-v2` form is computed only by the baseline reader
 and the baseline writer's report, in-process, for compatibility throughout
-1.16.x (dropped no earlier than 1.17.0), and is never written. An entry in
+1.17.x (dropped no earlier than 1.18.0), and is never written. An entry in
 that form has no `line_digest`, so it applies only to a complete token on its
 line (see the section on the whole source line below). Each run
 (`ContentKeyRun`) owns its memo and derives at most `CONTENT_KEY_DERIVATION_CAP` keys; a finding past
@@ -2263,7 +2263,7 @@ digest and the slow one at most once each per file copy, however many
 findings the file has.
 
 Compatibility is the `vg-fp-v2` treatment, for the same window (throughout
-1.16.x, dropped no earlier than 1.17.0):
+1.17.x, dropped no earlier than 1.18.0):
 an entry holding the plain SHA-256 still suppresses its finding under the
 same count and severity rules, the plain digest is computed in-process only
 to compare, and the run raises `baseline.outdated` (its `legacy_format`

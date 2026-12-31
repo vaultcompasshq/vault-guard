@@ -50,7 +50,7 @@ correctness regression, not for a feature
   digests). A format is
   replaced with a compatibility window stated in the release that introduces
   the new one. The older forms, which 1.15.0 said it would read throughout
-  1.15.x, are read throughout 1.16.x and dropped no earlier than 1.17.0, and
+  1.15.x, are read throughout 1.17.x and dropped no earlier than 1.18.0, and
   the run says so with a `Baseline outdated:` line and a `baseline.outdated`
   diagnostic. Since 1.16.0 an entry for a rule that matches a value, when it
   was written without a `line_digest`, applies only where the matched text is a
