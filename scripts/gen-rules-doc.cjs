@@ -311,7 +311,10 @@ function main() {
     'A match of a second pattern is reported only where it overlaps no finding of any first pattern, so it adds findings ' +
       'and never moves, replaces or groups one. It is also dropped where the same rule\'s first pattern matched its value, ' +
       'so a value that a filter declined there is not judged a second time. A finding from a second pattern is listed on ' +
-      'its own and never joins a display group.',
+      'its own and never joins a display group. A baseline entry for it is bound to its source line like an entry for any ' +
+      'other rule that matches a value, and to both lines when the value starts on the next one. An `api-key-generic` or ' +
+      '`secret-generic` finding from a second pattern is lowered to `low` under the conditions in "Values that say they are ' +
+      'not a credential" above.',
   );
   lines.push('');
   lines.push('| ID | Regex source |');

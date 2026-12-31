@@ -318,10 +318,10 @@ accepted whatever its rules turn out to be.
 
 Four properties, each load-bearing:
 
-- `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold the same
-  number today (both are 1.16.0 in `action.yml`, as both were 1.7.0 when this
-  entry was written; from 1.8.0 through 1.15.5 the tag scanner was ahead of a
-  floor of 1.7.0, and the claim that they stay equal is false) and mean
+- `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold different
+  numbers today (`VG_MIN` is 1.16.0 and `VG_TAG_SCANNER` is 1.17.0 in
+  `action.yml`; both were 1.7.0 when this entry was written and both were 1.16.0
+  at 1.16.0, and the claim that they stay equal is false) and mean
   different things: the floor is the oldest scanner this tag can be run with,
   this is the tested scanner the tag ships. One constant serving both is how
   raising one silently raises the other.
@@ -373,11 +373,11 @@ else.
   safety: a push to an UNPROTECTED feature branch runs that branch's own
   workflow file, written by the same author, with `GITHUB_BASE_REF` empty, so it
   is as author-controlled as a pull request and the rule does not cover it.
-- It costs consumers something now. The tag scanner is 1.16.0 and older
-  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3, 1.15.4 or 1.15.5 is refused on
+- It costs consumers something now. The tag scanner is 1.17.0 and older
+  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3, 1.15.4, 1.15.5 or 1.16.0 is refused on
   every pull request (and, per the fork bullet above, on forks too). With the
-  flag floor at 1.16.0 as well, each of them is refused on every other event
-  too, by the floor and with its message. The entry once said it cost nothing;
+  flag floor at 1.16.0, each of them but 1.16.0 itself is refused on every other
+  event too, by the floor and with its message. The entry once said it cost nothing;
   that stopped being true when 1.8.0 shipped.
 
 **Enforced by:** the `pinning the scanner backward on a pull request` cases in
@@ -385,12 +385,12 @@ else.
 with the tag-scanner constant advanced one minor version and assert the
 replacement matched, so deleting the constant turns them red; that advanced
 copy is a synthetic future, not the file as shipped. The unmodified file is
-covered by the case `refuses every published scanner older than the one this
-tag ships, on a push and on a pull request, against the file as shipped`, which
-runs 1.7.0 through 1.15.5 on both events. The two floors are one number today,
-so the flag floor answers for every one of them, no published version lands
-between the two, and the pull-request comparison itself is exercised on the
-advanced copies only. The shipped tag scanner's patch is 0, so the
+covered by two cases. `refuses every published scanner below the flag floor, on
+a push and on a pull request, against the file as shipped` runs 1.7.0 through
+1.15.5 on both events, and the flag floor answers for every one of them.
+`refuses a 1.16.0 pin on a pull request and takes it on a push, against the file
+as shipped` pins today's real gap between the two floors: 1.16.0 is the one
+published version in it. The shipped tag scanner's patch is 0, so the
 same-minor-lower-patch arm has no published version to refuse; the case
 `refuses a pull request pinned to a lower patch at the same major.minor` drives
 it on a copy with the patch constant raised by 2, asserting the replacement
@@ -1568,7 +1568,9 @@ It is a demotion like the one above: the rule id, the position and every
 fingerprint are unchanged, the finding stays in the text, JSON and SARIF with
 the reason, `run.demoted_by_reason` counts it, `--fail-on low` blocks on it, and
 the baseline writer treats it as a demoted match. A `critical` from
-`severity_overrides` is lowered the same way.
+`severity_overrides` is lowered the same way. A finding of either rule's second
+pattern, for an assignment that carries a type (`const API_KEY: &str = "..."`),
+is lowered under the same conditions.
 
 It is asked only about a match the scan would report, after every check that
 drops one, and changes none of those. The standard placeholder marker
@@ -2602,7 +2604,9 @@ did not cover is reported, and the run says so in text and as the diagnostic
 `baseline.entry_not_applied`. The writer never writes a value-bearing entry
 without the digest: past the derivation cap it writes nothing and exits 2. The
 digest is slow for the reason the content fingerprint is, and the inner hash
-never leaves the process.
+never leaves the process. A finding of a second pattern, for an assignment that
+carries a type, is bound to its line in the same way, and to both lines when its
+value starts on the next one (`typed-assignment-baseline.test.ts`).
 
 Two copies of a file (blob and disk, or two conflict stages) with equal matched
 text are still one finding, paired on equal lines first. When their lines

@@ -209,11 +209,11 @@ assert_version_bad "1.7.00"
 # one.
 #
 # TAG_SCANNER is a SEPARATE constant from MIN_* on purpose, in this file as in
-# action.yml. Same number today (1.16.0), different meanings: MIN_* is
-# compatibility, the oldest scanner this tag can be run with, and TAG_SCANNER
-# is the tested scanner this tag ships.
+# action.yml. Different numbers today (1.16.0 and 1.17.0), and different
+# meanings: MIN_* is compatibility, the oldest scanner this tag can be run
+# with, and TAG_SCANNER is the tested scanner this tag ships.
 TAG_SCANNER_MAJOR=1
-TAG_SCANNER_MINOR=16
+TAG_SCANNER_MINOR=17
 TAG_SCANNER_PATCH=0
 
 # Guard: every CONSTANT copied into this file still equals the one in
@@ -267,8 +267,9 @@ assert_action_constant "VG_TAG_SCANNER_PATCH" "${TAG_SCANNER_PATCH}"
 
 # Takes the floor as arguments rather than reading a constant, so the cases
 # below can exercise the comparison against a HYPOTHETICAL future tag scanner.
-# Today the two floors are the same number and no real input lands between them,
-# so a test that only used TAG_SCANNER could not show the rule doing anything.
+# At a release where the two floors are the same number no real input lands
+# between them, and a test that only used TAG_SCANNER could not show the rule
+# doing anything there.
 #
 # Accept-only-if, like the action: `[` returns 2 on a malformed comparison and
 # an `if` reads 2 as false, so a refuse-if shape turns an arithmetic error into
@@ -319,24 +320,27 @@ assert_pr_version_bad() {
   fi
 }
 
-# The scanner this tag ships, and anything above it. 1.16.0 is the version
-# this tag accepts; 1.16.1 and 1.17.0 are forward pins on the patch and
+# The scanner this tag ships, and anything above it. 1.17.0 is the version
+# this tag accepts; 1.17.1 and 1.18.0 are forward pins on the patch and
 # minor arms.
-assert_pr_version_ok "1.16.0"
-assert_pr_version_ok "1.16.1"
 assert_pr_version_ok "1.17.0"
+assert_pr_version_ok "1.17.1"
+assert_pr_version_ok "1.18.0"
 assert_pr_version_ok "1.100.0"
 assert_pr_version_ok "2.0.0"
 assert_pr_version_ok "10.20.30"
 
 # Backward, and the shapes the first check already refuses. Every published
-# scanner from 1.7.0 to 1.15.5 is below the tag scanner (1.16.0), and since the
-# flag floor is 1.16.0 too, each is refused by the first check before the
-# pull-request gate is asked, here as on a push. 1.15.5 is the highest scanner
-# below the tag scanner (the minor arm: same major, lower minor). `1.9.1`
-# sorts above `1.10.0` and `1.16.0` as text and must still be refused
-# numerically. The tag scanner's patch is 0, so no version sits at the same
-# major.minor below it; the patch arm is driven against a raised patch below.
+# scanner from 1.7.0 to 1.15.5 is below the flag floor (1.16.0), so each is
+# refused by the first check before the pull-request gate is asked, here as on
+# a push. 1.16.0 clears the floor and is below the tag scanner (1.17.0), so the
+# pull-request gate is what refuses it (the minor arm: same major, lower
+# minor), and 1.16.1 the same. `1.9.1` sorts above `1.10.0` and `1.17.0` as text
+# and must still be refused numerically. The tag scanner's patch is 0, so no
+# version sits at the same major.minor below it; the patch arm is driven
+# against a raised patch below.
+assert_pr_version_bad "1.16.0"
+assert_pr_version_bad "1.16.1"
 assert_pr_version_bad "1.13.3"
 assert_pr_version_bad "1.13.4"
 assert_pr_version_bad "1.13.5"
@@ -368,19 +372,19 @@ assert_pr_version_bad "0.9.9"
 assert_pr_version_bad "latest"
 assert_pr_version_bad ""
 
-# The rule with a FUTURE tag scanner, which is the only way to see it act today:
-# with a 1.17.0 scanner shipped, `1.16.0` still clears the flag floor -- so a
-# push takes it -- and is refused on a pull request.
-assert_version_ok "1.16.0"
-if version_at_least "1.16.0" 1 17 0; then
-  printf 'a version below a 1.17.0 tag scanner was accepted on a pull request\n' >&2
+# The rule with a FUTURE tag scanner, so that it is seen to act whatever the
+# shipped numbers are: with a 1.18.0 scanner shipped, `1.17.0` still clears the
+# flag floor -- so a push takes it -- and is refused on a pull request.
+assert_version_ok "1.17.0"
+if version_at_least "1.17.0" 1 18 0; then
+  printf 'a version below a 1.18.0 tag scanner was accepted on a pull request\n' >&2
   exit 1
 fi
-if ! version_at_least "1.17.0" 1 17 0; then
+if ! version_at_least "1.18.0" 1 18 0; then
   printf 'the tag scanner itself was refused on a pull request\n' >&2
   exit 1
 fi
-if ! version_at_least "1.100.0" 1 17 0; then
+if ! version_at_least "1.100.0" 1 18 0; then
   printf 'a pull-request pin ahead of the tag scanner was refused; the comparison is textual\n' >&2
   exit 1
 fi
@@ -407,14 +411,14 @@ fi
 # constant guard cannot see.
 #
 # So extract the REAL "Validate inputs" step and run it, on the one input that
-# separates the two orderings. `1.100.0` sorts BELOW `1.17.0` as text and above it
+# separates the two orderings. `1.100.0` sorts BELOW `1.18.0` as text and above it
 # as a version, so a textual compare refuses the forward pin this rule
 # deliberately leaves open, and this check goes red.
 #
-# The tag scanner is advanced one minor, to 1.17.0, in a COPY of action.yml, the same move
-# the jest suite makes with its `future` script: today the flag floor and the
-# tag scanner are the same number, so no real input lands between them and the
-# shipped file cannot show the rule acting at all. The substitution is asserted
+# The tag scanner is advanced one minor, to 1.18.0, in a COPY of action.yml, the same move
+# the jest suite makes with its `future` script, so the check does not depend on
+# whether the flag floor and the shipped tag scanner are the same number, which
+# they are at some releases. The substitution is asserted
 # to have matched, so renaming or deleting the constant turns this red rather
 # than quietly testing the unmodified file. The repository's own action.yml is
 # never written to.
