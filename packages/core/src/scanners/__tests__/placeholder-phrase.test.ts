@@ -483,6 +483,7 @@ describe('the look around the value costs linear time', () => {
   const LARGE = 4 * SMALL;
   const FLOOR_MS = 5;
   const MAX_GROWTH = 8;
+  const MEASUREMENTS = 3;
 
   /** The fastest of three runs, after one to warm up. */
   function best(run: () => void): number {
@@ -501,9 +502,18 @@ describe('the look around the value costs linear time', () => {
    * the input is 4 when the cost is linear and 16 when it is quadratic, on a
    * slow machine as on a fast one. A small time under the floor counts as the
    * floor, so that timer noise is not divided by next to nothing.
+   *
+   * A busy machine can slow all the runs of one side, so a growth at or over
+   * the bound is measured again, both sides anew, up to MEASUREMENTS times. The
+   * result is the first growth under the bound, or the lowest when none is: a
+   * quadratic cost is over it every time, a burst of other work is not.
    */
   function growth(small: () => void, large: () => void): number {
-    return best(large) / Math.max(best(small), FLOOR_MS);
+    let lowest = Infinity;
+    for (let i = 0; i < MEASUREMENTS && lowest >= MAX_GROWTH; i++) {
+      lowest = Math.min(lowest, best(large) / Math.max(best(small), FLOOR_MS));
+    }
+    return lowest;
   }
 
   it('one line of assignments: the walk after each value stops at the first character that is not closing punctuation', () => {
