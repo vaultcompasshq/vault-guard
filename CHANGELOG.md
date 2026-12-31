@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Scans are faster on files with very long lines and on large Python and documentation files. Findings, severities and exit codes are unchanged.
 
-## [1.16.0] - 2027-01-03
+## [1.16.0] - 2026-12-30
 
 A minor release, and a security release. It changes what a pull-request run
 takes its rules from and when a baseline entry applies, and several of the
