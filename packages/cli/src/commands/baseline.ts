@@ -7,6 +7,8 @@ import {
   BASELINE_FILENAME,
   BASELINE_CONTENT_FORMAT,
   BASELINE_FILE_DIGEST_FORMAT,
+  BASELINE_LINE_DIGEST_FORMAT,
+  lineDigestForMatch,
   parseBaselineText,
   legacyFileDigestSha256,
   resolveFailOn,
@@ -82,7 +84,9 @@ export const BASELINE_FILE_COMMENT =
   'list older versions read. An entry with "file_digest" (a rule that matches a fixed ' +
   'marker, such as a private key header) also requires that digest of the file raw bytes ' +
   '(vg-fd-v2, scrypt) to be unchanged, so any byte change, including LF versus CRLF line ' +
-  'endings, makes it stop matching.';
+  'endings, makes it stop matching. An entry with "line_digest" also requires that digest ' +
+  'of the whole source line the finding is on (vg-ld-v1, scrypt, leading and trailing ' +
+  'blanks ignored) to be unchanged, so any other edit to that line makes it stop matching.';
 
 /** The refusal `baseline --write` prints for a link or non-regular file at its output path. */
 function writerRefusal(outPath: string, what: 'symlink' | 'not-a-file'): string {
@@ -369,6 +373,7 @@ export async function baselineCommand(target: string, options: BaselineOptions):
     );
     return COULD_NOT_RUN;
   }
+  let lineDigestsMissing = 0;
   for (const { file, match: m } of accepted) {
     const valueBearing = scanner.isValueBearing(m.type);
     const positional = fingerprintForMatch(cwd, file, m);
@@ -376,9 +381,14 @@ export async function baselineCommand(target: string, options: BaselineOptions):
     let digest: string | undefined;
     let legacy: string | undefined;
     let legacyDigest: string | undefined;
+    let lineDigest: string | undefined;
     if (valueBearing) {
       key = contentFingerprintForMatch(root, file, m, contentKeys);
       legacy = legacyContentFingerprintForMatch(root, file, m);
+      // The whole line the finding sits on (vg-ld-v1), a slow derivation
+      // within the same cap. The entry matches only while it is unchanged.
+      lineDigest = lineDigestForMatch(root, file, m, contentKeys);
+      if (key !== undefined && lineDigest === undefined) lineDigestsMissing++;
       // A demoted match stays OUT of the positional list, which has no
       // severity rule: a 1.9.x reader would otherwise suppress the same match
       // at its full severity. Its entries record is its only key (4.5).
@@ -396,7 +406,8 @@ export async function baselineCommand(target: string, options: BaselineOptions):
       }
     }
     if (key === undefined || (!valueBearing && digest === undefined)) continue;
-    const id = `${key}\0${digest ?? ''}`;
+    if (valueBearing && lineDigest === undefined) continue;
+    const id = `${key}\0${digest ?? ''}\0${lineDigest ?? ''}`;
     const existing = entries.get(id);
     if (existing) {
       existing.count++;
@@ -413,10 +424,26 @@ export async function baselineCommand(target: string, options: BaselineOptions):
       severity: m.severity,
       count: 1,
       ...(digest !== undefined ? { file_digest: digest } : {}),
+      ...(lineDigest !== undefined ? { line_digest: lineDigest } : {}),
       positional: [positional],
       ...(legacy !== undefined ? { legacy } : {}),
       ...(legacyDigest !== undefined ? { legacyDigest } : {}),
     });
+  }
+  // A value-bearing entry without its line digest would be an entry this
+  // release does not write: past the cap, or for a match that carries no line,
+  // nothing is written.
+  if (lineDigestsMissing > 0) {
+    console.error(
+      chalk.red('❌'),
+      chalk.white(
+        `baseline --write could not derive the line digest of ${lineDigestsMissing} accepted finding(s) ` +
+          `within its limit of ${contentKeys.cap} slow derivations (each value-bearing finding takes two). ` +
+          'A baseline that large is not reviewable: remove or ignore the data files that produce them ' +
+          '("ignore" in .vault-guard.json), or write the baseline for a narrower path. Nothing was written.',
+      ),
+    );
+    return COULD_NOT_RUN;
   }
   // Same rule as for the content keys above: a write that hit the cap would
   // leave header-only findings with no digest, so it writes nothing.
@@ -611,6 +638,11 @@ export async function baselineCommand(target: string, options: BaselineOptions):
     content_fingerprint_format: BASELINE_CONTENT_FORMAT,
     // And every file_digest below is vg-fd-v2, under the same rule.
     file_digest_format: BASELINE_FILE_DIGEST_FORMAT,
+    // Every entry of a value-bearing rule written by this run carries a
+    // vg-ld-v1 line_digest. On a scoped write an entry kept from outside the
+    // path may not: it is then applied only to a complete token (core
+    // applyBaseline), which is the stricter rule, so keeping it is safe.
+    line_digest_format: BASELINE_LINE_DIGEST_FORMAT,
     fingerprints: [...fingerprints].sort(),
     entries: [
       ...entryList.map(e => {

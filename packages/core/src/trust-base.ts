@@ -24,7 +24,7 @@
  * Three rules hold everything here together, and they are the same three the
  * sibling gate settled on, deliberately:
  *
- *  - READS ONLY, AND NEVER INTO THE REPOSITORY. `git ls-tree`, `git show`,
+ *  - READS ONLY, AND NEVER INTO THE REPOSITORY. `git ls-tree`, `git cat-file`,
  *    `git ls-files` and `git rev-parse`, all of which only read. No checkout
  *    switch, no stash, no temporary worktree, no write of any kind. A scanner
  *    that moved the user's HEAD to do its job would be a worse bug than the
@@ -42,7 +42,6 @@
  *    can be told apart from a broken ref.
  */
 
-import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -51,15 +50,31 @@ import { listConfigSearchDirs, parseConfigText, type VaultGuardConfig } from './
 import { BASELINE_FILENAME, parseBaselineText, type BaselineEntry } from './baseline';
 import { DEFAULT_ENTROPY_THRESHOLD } from './utils/entropy';
 import { DEFAULT_FAIL_ON, isFailOnThreshold, type FailOnThreshold } from './utils/fail-on';
-import { fileSetGitEnv } from './utils/git-env';
+import { refuseCommittedRepository } from './utils/committed-repository';
+import { GIT_PINS, fileSetGitEnv } from './utils/git-env';
+import { execGitSync, spawnGitSync } from './utils/git-exec';
 import { climbsOut } from './utils/dot-dot';
+import { isSubmoduleGitDir, linkInWorkingTree, shellRouteTo } from './utils/moved-path';
+import {
+  PathListingError,
+  decodeListing,
+  decodePathBytes,
+  escapePathBytes,
+  escapePathText,
+} from './utils/git-paths';
 
 /**
  * Repository config that must never decide what vault-guard reads, prepended
  * to every git command here for the same reason `utils/git-utils.ts` does it:
  * a gate whose inputs can be changed by a line in `.git/config` is not a gate.
  */
-const FORCED_GIT_CONFIG = ['-c', 'diff.relative=false', '-c', 'core.quotePath=false'];
+const FORCED_GIT_CONFIG = [
+  '-c',
+  'diff.relative=false',
+  '-c',
+  'core.quotePath=false',
+  ...GIT_PINS,
+];
 
 /** The two config filenames, in the order {@link loadConfig} tries them. */
 const CONFIG_FILENAMES = ['.vault-guard.json', '.vault-guard.local.json'] as const;
@@ -108,7 +123,7 @@ function runGit(cwd: string, args: string[]): string | null {
   try {
     // A clean git environment: a pull-request run judges a real checkout,
     // never a repository reached through GIT_DIR (design 2026-10-12, 6).
-    return execFileSync('git', [...FORCED_GIT_CONFIG, ...args], {
+    return execGitSync([...FORCED_GIT_CONFIG, ...args], {
       cwd,
       env: fileSetGitEnv(),
       encoding: 'utf-8',
@@ -171,6 +186,11 @@ export function repositoryLabel(repoRoot: string): string {
  * candidate paths would be `../../.vault-guard.json`.
  */
 function repoRootOf(startDir: string, ref: string): string {
+  try {
+    refuseCommittedRepository(startDir, fileSetGitEnv());
+  } catch (err) {
+    throw new TrustBaseError(err instanceof Error ? err.message : String(err));
+  }
   const out = runGit(startDir, ['rev-parse', '--show-toplevel']);
   const root = out === null ? '' : out.trim();
   if (!root) {
@@ -181,6 +201,45 @@ function repoRootOf(startDir: string, ref: string): string {
     );
   }
   return canonicalDir(root);
+}
+
+/**
+ * Whether a path relative to the worktree root is a directory, or a submodule,
+ * in the base commit. A git call that fails counts as yes, so the caller stops.
+ */
+export function isDirectoryAtBase(controls: Pick<TrustedControls, 'repoRoot' | 'baseCommit'>, name: string): boolean {
+  const at = name.split(path.sep).join('/');
+  const out = runGit(controls.repoRoot, ['ls-tree', '-d', '-z', '--full-tree', controls.baseCommit, '--', at]);
+  return out === null || out !== '';
+}
+
+/**
+ * Refuse a directory the change can point somewhere else.
+ *
+ * The config and the baseline are looked for from the run's directory upward.
+ * A symlink inside the checkout, or a submodule, is content of the head: it
+ * decides which directory that is, or which repository and so which base.
+ */
+function refuseMovedDirectory(startDir: string, repoRoot: string): void {
+  const stop = (why: string, fix: string): TrustBaseError =>
+    new TrustBaseError(
+      `vault-guard: refusing to scan from ${directoryLabel(startDir)} in pull-request mode: ${why}, so the change ` +
+        `being judged can decide which rules apply. ${fix} Nothing was scanned.`,
+    );
+  for (const route of [path.resolve(startDir), shellRouteTo(startDir)]) {
+    const link = route === null ? null : linkInWorkingTree(route, repoRoot);
+    if (link !== null) {
+      throw stop(`it was reached through "${link}", a symlink in the checkout`, 'Run it from the directory that points to.');
+    }
+  }
+  const outer = runGit(startDir, ['rev-parse', '--show-superproject-working-tree']);
+  const gitDir = runGit(startDir, ['rev-parse', '--absolute-git-dir']);
+  if (outer === null || gitDir === null) {
+    throw stop('git could not say whether it is a submodule', 'Check the checkout.');
+  }
+  if (outer.trim() !== '' || isSubmoduleGitDir(gitDir.trim())) {
+    throw stop('it is a submodule', "Scan it in its own repository's pull requests.");
+  }
 }
 
 /**
@@ -222,33 +281,244 @@ function repoRootOf(startDir: string, ref: string): string {
  * that does that is judged normally rather than swallowed by this rule.
  */
 export function assertTrustBaseResolvable(repoRoot: string, ref: string): void {
+  resolveTrustBase(repoRoot, ref);
+}
+
+/** The trust base of one run, resolved once. */
+export interface ResolvedTrustBase {
+  /** The name the run was given, for messages. */
+  name: string;
+  /** The commit id every base read of the run uses. */
+  commit: string;
+  /**
+   * The full ref name the given name stood for, or null when it was a commit
+   * id or an expression that names no ref.
+   */
+  refName: string | null;
+}
+
+/** A full object id, SHA-1 or SHA-256. */
+const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+/** What may follow the name: parent steps and a peel to a commit, in any number. */
+const ACCEPTED_SUFFIX = /^(?:~\d*|\^\d*|\^\{commit\})*$/;
+
+const PASS_A_FULL_NAME =
+  'Pass the full ref name (for example refs/remotes/origin/main) or the full commit id.';
+
+function refuse(ref: string, why: string): TrustBaseError {
+  return new TrustBaseError(`vault-guard: refusing "${ref}" as the trust base: ${why} Nothing was scanned.`);
+}
+
+interface ListedRef {
+  refName: string;
+  oid: string;
+  /** The ref this one points at, or empty when it is not a symbolic ref. */
+  symref: string;
+}
+
+/**
+ * Those of the full ref names in `wanted` that exist, spelled exactly so.
+ *
+ * From the listing, never by looking a name up: git's lookup tries several
+ * places in turn, so what it answers depends on which other refs exist.
+ * Throws when git cannot list, which is not the same as no such ref.
+ */
+function listRefs(repoRoot: string, ref: string, wanted: string[]): ListedRef[] {
+  const out = runGit(repoRoot, [
+    'for-each-ref',
+    '--format=%(objectname) %(refname) %(symref)',
+    ...wanted,
+  ]);
+  if (out === null) {
+    throw new TrustBaseError(
+      `vault-guard: cannot read control inputs from base ref "${ref}": git could not list ` +
+        `the refs of ${repositoryLabel(repoRoot)}. Nothing was scanned.`,
+    );
+  }
+  const found: ListedRef[] = [];
+  for (const line of out.split('\n')) {
+    const [oid, refName, symref = ''] = line.split(' ');
+    // A pattern also matches refs below it (refs/heads/a matches refs/heads/a/b).
+    if (oid && refName && wanted.includes(refName)) found.push({ refName, oid, symref });
+  }
+  return found;
+}
+
+/**
+ * The commit HEAD is at, or null when it has none. Not a plain lookup of
+ * "HEAD": before the first commit that falls through to a tag of that name.
+ */
+function headCommit(repoRoot: string, ref: string): string | null {
+  const branch = spawnGitSync([...FORCED_GIT_CONFIG, 'symbolic-ref', '-q', 'HEAD'], {
+    cwd: repoRoot,
+    env: fileSetGitEnv(),
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  // Exit 1 is git's answer for "HEAD is detached"; anything else is a failure.
+  if (branch.status === 1) return resolve(repoRoot, 'HEAD', 'commit');
+  if (branch.status !== 0) {
+    throw new TrustBaseError(
+      `vault-guard: cannot read control inputs from base ref "${ref}": git could not read HEAD in ` +
+        `${repositoryLabel(repoRoot)}. Nothing was scanned.`,
+    );
+  }
+  // The full name, and no other place. Not the listing: on a disk that ignores
+  // case, HEAD can spell its branch differently from the way it is listed.
+  const oid = runGit(repoRoot, ['show-ref', '--verify', '--hash', branch.stdout.trim()]);
+  return oid === null ? null : resolve(repoRoot, oid.trim(), 'commit');
+}
+
+/** `refs/remotes/<remote>/HEAD` as a plain ref is a branch somebody named HEAD. */
+function refusePlainRemoteHead(ref: string, found: ListedRef): void {
+  if (/^refs\/remotes\/.+\/HEAD$/.test(found.refName) && found.symref === '') {
+    throw refuse(
+      ref,
+      `${found.refName} is not a symbolic ref, so it is a branch named HEAD and not the ` +
+        `default branch. ${PASS_A_FULL_NAME}`,
+    );
+  }
+}
+
+/**
+ * The object the name part stands for and the ref it came from, or null when
+ * there is no such thing.
+ *
+ * What is accepted is listed here, and everything else is refused. The other
+ * way round, refusing each spelling that could be steered, was tried first,
+ * and every review of it found another one.
+ */
+function resolveName(
+  repoRoot: string,
+  ref: string,
+  name: string,
+  head: string,
+): { oid: string; refName: string | null } | null {
+  if (name === 'HEAD') return { oid: head, refName: null };
+
+  if (FULL_OBJECT_ID.test(name)) {
+    // The other length is not an id here, and git would look it up as a name.
+    if (name.length !== head.length) {
+      throw refuse(
+        ref,
+        `it has ${name.length} digits, and commit ids in this repository have ${head.length}. ` +
+          PASS_A_FULL_NAME,
+      );
+    }
+    return { oid: name.toLowerCase(), refName: null };
+  }
+
+  if (name.startsWith('refs/')) {
+    const [exact] = listRefs(repoRoot, ref, [name]);
+    if (exact === undefined) return null;
+    refusePlainRemoteHead(ref, exact);
+    return { oid: exact.oid, refName: exact.refName };
+  }
+
+  // Before any ref is listed: a branch may carry any of these names, and must
+  // not be what they mean.
+  if (name === '@') {
+    throw refuse(ref, 'it is another spelling of HEAD. Pass HEAD, with a parent step such as HEAD~1.');
+  }
+  if (/^[A-Z0-9_]*_HEAD$/.test(name) || /^(?:heads|tags|remotes)\//.test(name)) {
+    throw refuse(ref, `git looks for "${name}" in more than one place. ${PASS_A_FULL_NAME}`);
+  }
+  const remoteList = runGit(repoRoot, ['remote']);
+  if (remoteList === null) {
+    throw refuse(ref, `git could not list the remotes of ${repositoryLabel(repoRoot)}.`);
+  }
+  const remotes = remoteList.split('\n').filter(remote => remote.length > 0);
+  if (remotes.includes(name)) {
+    throw refuse(ref, `it is the name of a remote, not of a branch. ${PASS_A_FULL_NAME}`);
+  }
+
+  const found = listRefs(repoRoot, ref, [
+    `refs/heads/${name}`,
+    `refs/remotes/${name}`,
+    `refs/tags/${name}`,
+  ]);
+  if (found.length === 0) {
+    const remote = `refs/remotes/origin/${name}`;
+    if (listRefs(repoRoot, ref, [remote]).length > 0) {
+      throw refuse(ref, `no local branch has that name here. The remote branch is ${remote}: pass that.`);
+    }
+    return null;
+  }
+  if (found.length > 1) {
+    throw refuse(
+      ref,
+      `the name is ambiguous in ${repositoryLabel(repoRoot)}. It matches ${found.length} refs ` +
+        `(${found.map(f => f.refName).join(', ')}), and git picks between them by namespace ` +
+        `order, not by which one is the base branch. ${PASS_A_FULL_NAME}`,
+    );
+  }
+  const [only] = found;
+  const notFetched =
+    'In CI, fetch the base branch (actions/checkout with fetch-depth: 0). ' +
+    `If that is the one you mean, pass ${only.refName}.`;
+  if (only.refName.startsWith('refs/tags/')) {
+    throw refuse(
+      ref,
+      `the only match is the tag ${only.refName}, and a tag can stand in for a branch that ` +
+        `was not fetched. ${notFetched}`,
+    );
+  }
+  // `origin` whether or not it is configured: a job can fetch by URL alone.
+  const likeRemote = ['origin', ...remotes].some(remote => name.startsWith(`${remote}/`));
+  if (only.refName.startsWith('refs/heads/') && likeRemote) {
+    throw refuse(
+      ref,
+      `it is written like a remote branch, and the only match is the local branch ` +
+        `${only.refName}. ${notFetched}`,
+    );
+  }
+  refusePlainRemoteHead(ref, only);
+  return { oid: only.oid, refName: only.refName };
+}
+
+/**
+ * Resolve the trust base ONCE, to a commit id, from a name that can mean one
+ * thing only.
+ *
+ * Every later read of the base (the config, the baseline, the listings) takes
+ * the commit id this returns, never the name again: a name is looked up each
+ * time it is used, and the run's inputs must all come from one commit.
+ *
+ * Accepted: a full commit id, a full ref name (`refs/...`), a short name that
+ * is one branch or one remote branch and no tag, and `HEAD`. Each may be
+ * followed by parent steps (`~1`, `^2`), which are applied to the object id and
+ * never to the name. Everything else is refused.
+ */
+export function resolveTrustBase(repoRoot: string, ref: string): ResolvedTrustBase {
   // A ref beginning with a dash would be handed to git as an OPTION rather
-  // than as a revision, and `git ls-tree --upload-pack=...` is not a thing this
-  // tool should be able to be talked into. Every such string also fails to
-  // resolve, so this is not the only thing standing in the way; it is here so
-  // the failure says what is actually wrong instead of "it does not resolve to
-  // a commit", which would send someone off to fetch a branch that was never
-  // the problem.
+  // than as a revision.
   if (ref.startsWith('-')) {
-    throw new TrustBaseError(
-      `vault-guard: refusing "${ref}" as the trust base: a ref may not begin ` +
-        'with a dash, because git would read it as an option rather than as a ' +
-        'revision. Nothing was scanned.',
+    throw refuse(
+      ref,
+      'a ref may not begin with a dash, because git would read it as an option rather than as a revision.',
+    );
+  }
+  if (ref.includes(':')) {
+    // `rev:path` names a file, and `:/text` searches commit messages across
+    // every ref, the pull request's own commits included.
+    throw refuse(
+      ref,
+      `a revision with a colon names a path or a commit-message search, not a base commit. ${PASS_A_FULL_NAME}`,
+    );
+  }
+  const cut = ref.search(/[\^~]/);
+  const name = cut === -1 ? ref : ref.slice(0, cut);
+  const suffix = cut === -1 ? '' : ref.slice(cut);
+  if (name === '' || /[\s\p{Cc}\\]|\.\.|@\{/u.test(ref) || !ACCEPTED_SUFFIX.test(suffix)) {
+    throw refuse(
+      ref,
+      'it is not a branch, a full ref name or a full commit id, with at most parent steps such ' +
+        `as ~1 after it. ${PASS_A_FULL_NAME}`,
     );
   }
 
-  const base = resolve(repoRoot, ref, 'commit');
-  if (base === null) {
-    throw new TrustBaseError(
-      `vault-guard: cannot read control inputs from base ref "${ref}": it does ` +
-        `not resolve to a commit in ${repositoryLabel(repoRoot)}, the checkout this ` +
-        'run consulted. Nothing was scanned. In CI, ' +
-        'fetch the base branch (actions/checkout with fetch-depth: 0) before ' +
-        'running the gate.',
-    );
-  }
-
-  const head = resolve(repoRoot, 'HEAD', 'commit');
+  const head = headCommit(repoRoot, ref);
   if (head === null) {
     // No head commit to compare against, so the one property that makes
     // pull-request mode mean anything cannot be established. Fail closed:
@@ -260,30 +530,52 @@ export function assertTrustBaseResolvable(repoRoot: string, ref: string): void {
     );
   }
 
+  const named = resolveName(repoRoot, ref, name, head);
+  const base = named === null ? null : resolve(repoRoot, `${named.oid}${suffix}`, 'commit');
+
+  if (named === null || base === null) {
+    throw new TrustBaseError(
+      `vault-guard: cannot read control inputs from base ref "${ref}": it does ` +
+        `not resolve to a commit in ${repositoryLabel(repoRoot)}, the checkout this ` +
+        'run consulted. Nothing was scanned. In CI, ' +
+        'fetch the base branch (actions/checkout with fetch-depth: 0) before ' +
+        'running the gate. A shortened commit id is not accepted: pass the full one.',
+    );
+  }
+
   if (base === head) {
     throw new TrustBaseError(
       `vault-guard: refusing "${ref}" as the trust base: it resolves to ${head}, ` +
         'the same commit as HEAD, so every control input would come from the tree ' +
         'being scanned and pull-request mode would be off while still reporting as ' +
-        'on. Pass the base branch (for example origin/main), not the head commit: ' +
+        'on. Pass the base branch (for example refs/remotes/origin/main), not the head commit: ' +
         'on a pull_request event github.sha is the merge commit, which is HEAD. ' +
         'Nothing was scanned.',
     );
   }
 
-  const baseTree = resolve(repoRoot, ref, 'tree');
-  const headTree = resolve(repoRoot, 'HEAD', 'tree');
-  if (baseTree !== null && headTree !== null && baseTree === headTree) {
+  // By commit id on both sides: the names were resolved above and are not
+  // looked up again.
+  const baseTree = resolve(repoRoot, base, 'tree');
+  const headTree = resolve(repoRoot, head, 'tree');
+  if (baseTree === null || headTree === null) {
+    throw new TrustBaseError(
+      `vault-guard: cannot read control inputs from base ref "${ref}": git could not read the tree of ` +
+        `the base commit or of HEAD in ${repositoryLabel(repoRoot)}. Nothing was scanned.`,
+    );
+  }
+  if (baseTree === headTree) {
     throw new TrustBaseError(
       `vault-guard: refusing "${ref}" as the trust base: it is a different ` +
         `commit from HEAD but carries an identical tree (${headTree}), so every ` +
         'control input would come from the tree being scanned and there would be ' +
         'nothing for pull-request mode to compare. A pull request\'s merge ref ' +
         'looks exactly like this when the base has not moved. Pass the base ' +
-        'branch (for example origin/main), not the head or merge commit. ' +
+        'branch (for example refs/remotes/origin/main), not the head or merge commit. ' +
         'Nothing was scanned.',
     );
   }
+  return { name: ref, commit: base, refName: named.refName };
 }
 
 export interface ControlFile {
@@ -317,19 +609,31 @@ export function isRegularFileMode(mode: string): boolean {
  * ls-tree rather than `git show` alone, because `git show ref:path` on a
  * symlink prints the link target and says nothing about the entry being a
  * link. The mode is the only place that fact lives.
+ *
+ * Every caller passes a commit that already resolved, so a listing git cannot
+ * give is a refusal, never an absent file.
  */
 function treeEntry(
   repoRoot: string,
   ref: string,
   relativePath: string,
-): { mode: string; type: string } | null {
+): { mode: string; type: string; id: string } | null {
   const out = runGit(repoRoot, ['ls-tree', ref, '--', `./${relativePath}`]);
-  if (out === null) return null;
+  if (out === null) throw unreadableControlFile(repoRoot, ref, relativePath);
   const line = out.split('\n').find(candidate => candidate.trim().length > 0);
   if (line === undefined) return null;
-  const [mode, type] = line.split(/\s+/);
-  if (!mode || !type) return null;
-  return { mode, type };
+  const [mode, type, id] = line.split(/\s+/);
+  if (!mode || !type || !id) throw unreadableControlFile(repoRoot, ref, relativePath);
+  return { mode, type, id };
+}
+
+/** A control file git lists, or should list, and cannot read. */
+function unreadableControlFile(repoRoot: string, ref: string, relativePath: string): TrustBaseError {
+  return new TrustBaseError(
+    `vault-guard: could not read ${relativePath} at "${ref}" in ${repositoryLabel(repoRoot)}, so what ` +
+      'it says there is not known. Nothing was scanned. In CI, check out the full history ' +
+      '(actions/checkout with fetch-depth: 0); locally, git fsck names a missing or damaged object.',
+  );
 }
 
 /**
@@ -337,14 +641,17 @@ function treeEntry(
  *
  * The `./` is load-bearing. It keeps the argument out of git's revision
  * grammar, where a path is otherwise free to be read as a stage reference,
- * and it anchors resolution at the directory git is run in.
+ * and it anchors resolution at the directory git is run in. The `--` says the
+ * argument is a revision: a checkout can hold a file whose own path is this
+ * spec, and without it git refuses to choose. The control files themselves are
+ * read by object id instead, in {@link controlFileAt}.
  */
 export function readFileAtRef(
   repoRoot: string,
   ref: string,
   relativePath: string,
 ): string | null {
-  return runGit(repoRoot, ['show', `${ref}:./${relativePath}`]);
+  return runGit(repoRoot, ['show', `${ref}:./${relativePath}`, '--']);
 }
 
 function controlFileAt(
@@ -357,7 +664,8 @@ function controlFileAt(
   // A non-blob (a directory, a submodule) has no contents to read, and the
   // empty string keeps it distinguishable from a missing entry while the mode
   // carries what it actually is.
-  const text = entry.type === 'blob' ? (readFileAtRef(repoRoot, ref, relativePath) ?? '') : '';
+  const text = entry.type === 'blob' ? runGit(repoRoot, ['cat-file', 'blob', entry.id]) : '';
+  if (text === null) throw unreadableControlFile(repoRoot, ref, relativePath);
   return { path: relativePath, text, mode: entry.mode, type: entry.type };
 }
 
@@ -710,8 +1018,12 @@ function summariseBaselineChange(baseText: string | null, headText: string | nul
 }
 
 export interface TrustedControls {
-  /** The ref every control input was taken from. */
+  /** The ref every control input was taken from, as the run was given it. */
   ref: string;
+  /** The commit id that name resolved to, once: what every base read used. */
+  baseCommit: string;
+  /** The full ref name `ref` stood for, or null for a commit id or an expression naming no ref. */
+  baseRefName: string | null;
   /** The worktree root, which `trackedFiles` and the control paths are anchored to. */
   repoRoot: string;
   /** The base ref's config, validated, or `{}` when the base ref carries none. */
@@ -784,9 +1096,9 @@ function printablePath(p: string): string {
  */
 function attributesChanges(
   repoRoot: string,
-  ref: string,
+  base: ResolvedTrustBase,
 ): Array<{ path: string; newMode: string; status: string }> {
-  return changedPathsAgainstBase(repoRoot, ref, ['.gitattributes'], '.gitattributes');
+  return changedPathsAgainstBase(repoRoot, base, ['.gitattributes'], '.gitattributes');
 }
 
 /**
@@ -797,50 +1109,87 @@ function attributesChanges(
  */
 function controlFileChanges(
   repoRoot: string,
-  ref: string,
+  base: ResolvedTrustBase,
 ): Array<{ path: string; newMode: string; status: string }> {
   return changedPathsAgainstBase(
     repoRoot,
-    ref,
+    base,
     [...CONFIG_FILENAMES, BASELINE_FILENAME],
     'the vault-guard config and baseline files',
   );
 }
 
+/** A listing failure as the could-not-run error pull-request mode reports. */
+function asTrustBaseError(e: unknown): never {
+  if (e instanceof PathListingError) throw new TrustBaseError(e.message);
+  throw e;
+}
+
 function changedPathsAgainstBase(
   repoRoot: string,
-  ref: string,
+  base: ResolvedTrustBase,
   basenames: readonly string[],
   what: string,
 ): Array<{ path: string; newMode: string; status: string }> {
-  const base = resolve(repoRoot, ref, 'commit');
+  // The base by the commit id the run resolved, never by name a second time.
   const argv = [
-    '-c', 'core.quotePath=false',
+    ...FORCED_GIT_CONFIG,
     'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames',
-    base ?? ref, 'HEAD', '--', ...basenames.map(name => `:(glob,icase)**/${name}`),
+    base.commit, 'HEAD', '--', ...basenames.map(name => `:(glob,icase)**/${name}`),
   ];
-  const r = spawnSync('git', argv, {
+  // Bytes, decoded only once they are known to be valid UTF-8 (utils/git-paths.ts).
+  const r = spawnGitSync(argv, {
     cwd: repoRoot,
     env: fileSetGitEnv(),
-    encoding: 'utf-8',
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: HEAD_TREE_LISTING_MAX_BYTES,
   });
   if (r.error !== undefined || r.status !== 0) {
-    const stderr = typeof r.stderr === 'string' ? r.stderr.trim() : '';
+    const stderr = Buffer.isBuffer(r.stderr) ? r.stderr.toString('utf-8').trim() : '';
     throw new TrustBaseError(
-      `vault-guard: could not compare ${what} between base ref "${ref}" and HEAD: ` +
+      `vault-guard: could not compare ${what} between base ref "${base.name}" and HEAD: ` +
         `${stderr.length > 0 ? stderr : String(r.error ?? `git exited with status ${String(r.status)}`)}. ` +
         'Nothing was scanned.',
     );
   }
-  const parts = r.stdout.split('\0');
+  const listing = `the comparison of ${what} between base ref "${base.name}" and HEAD`;
+  try {
+    return parseRawDiff(decodeListing(r.stdout, listing), listing);
+  } catch (e) {
+    return asTrustBaseError(e);
+  }
+}
+
+/**
+ * Parse `git diff-tree --raw -z --no-renames` output: `:<old mode> <new mode>
+ * <old id> <new id> <status>` NUL `<path>` NUL per change. Every record is
+ * accounted for: one that is not in that shape throws, since a parser that
+ * stops at the first record it does not expect returns a short list that
+ * reads like a complete one.
+ */
+export function parseRawDiff(
+  text: string,
+  listing: string,
+): Array<{ path: string; newMode: string; status: string }> {
+  const parts = text.split('\0');
+  // Each record ends with a NUL, so a well-formed listing splits into pairs
+  // followed by one empty string.
+  if (parts.pop() !== '') throw new PathListingError('malformed', escapePathText(text.slice(-80)), listing);
+  if (parts.length % 2 !== 0) {
+    throw new PathListingError('malformed', escapePathText(parts[parts.length - 1] ?? ''), listing);
+  }
   const out: Array<{ path: string; newMode: string; status: string }> = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) {
+  const seen = new Set<string>();
+  for (let i = 0; i < parts.length; i += 2) {
     const meta = parts[i];
-    if (!meta.startsWith(':')) break;
-    const fields = meta.slice(1).split(' ');
-    out.push({ path: parts[i + 1], newMode: fields[1] ?? '', status: fields[4] ?? '' });
+    const fields = meta.startsWith(':') ? meta.slice(1).split(' ') : [];
+    const p = parts[i + 1];
+    if (fields.length !== 5 || fields[4].length !== 1 || p.length === 0) {
+      throw new PathListingError('malformed', escapePathText(meta), listing);
+    }
+    if (seen.has(p)) throw new PathListingError('duplicate', escapePathText(p), listing);
+    seen.add(p);
+    out.push({ path: p, newMode: fields[1], status: fields[4] });
   }
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
@@ -929,7 +1278,7 @@ export function listHeadTreeBlobs(
   // Read as bytes and parsed record by record: a listing near the buffer
   // limit is longer than the longest string the engine can build, so the
   // whole output is never turned into one string.
-  const r = spawnSync('git', [...FORCED_GIT_CONFIG, 'ls-tree', '-r', '-z', 'HEAD'], {
+  const r = spawnGitSync([...FORCED_GIT_CONFIG, 'ls-tree', '-r', '-z', 'HEAD'], {
     cwd: repoRoot,
     env: fileSetGitEnv(),
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -950,19 +1299,53 @@ export function listHeadTreeBlobs(
         'Nothing was scanned.',
     );
   }
-  const out = r.stdout;
+  try {
+    return parseTreeListing(r.stdout, repoRoot);
+  } catch (e) {
+    return asTrustBaseError(e);
+  }
+}
+
+const HEAD_TREE = 'the HEAD tree';
+
+/**
+ * Parse `git ls-tree -r -z` output into the absolute path and blob id of
+ * every regular file.
+ *
+ * Three things stop the listing, each a {@link PathListingError}:
+ *
+ *  - a path that is not valid UTF-8. The map is keyed by the decoded path,
+ *    and decoding replaces a bad sequence with U+FFFD, so such a path can
+ *    decode to the same string as another entry's. Every entry is checked,
+ *    whatever its type, since a directory, link or submodule under such a
+ *    name is as much a path the run cannot name;
+ *  - two entries with one path, however that came about (the same name twice
+ *    in one tree object, a component that resolves to another entry's path);
+ *  - a record that is not `<mode> SP <type> SP <object> TAB <path>`.
+ *
+ * Exported for the tests, which build listings no checkout could produce.
+ */
+export function parseTreeListing(out: Buffer, repoRoot: string): Map<string, string> {
   const files = new Map<string, string>();
+  const seen = new Set<string>();
   for (let start = 0; start < out.length; ) {
     let end = out.indexOf(0, start);
     if (end === -1) end = out.length;
-    const record = out.toString('utf-8', start, end);
+    const record = out.subarray(start, end);
     start = end + 1;
-    if (!record) continue;
-    const tab = record.indexOf('\t');
-    if (tab === -1) continue;
-    const [mode, type, oid] = record.slice(0, tab).split(' ');
+    if (record.length === 0) continue;
+    const tab = record.indexOf(0x09);
+    const meta = tab === -1 ? [] : record.toString('latin1', 0, tab).split(' ');
+    if (tab === -1 || tab === record.length - 1 || meta.length !== 3 || !/^[0-7]{6}$/.test(meta[0]) || !FULL_OBJECT_ID.test(meta[2])) {
+      throw new PathListingError('malformed', escapePathBytes(record), HEAD_TREE);
+    }
+    const rel = decodePathBytes(record.subarray(tab + 1), HEAD_TREE);
+    const abs = path.resolve(repoRoot, rel);
+    if (seen.has(abs)) throw new PathListingError('duplicate', escapePathText(rel), HEAD_TREE);
+    seen.add(abs);
+    const [mode, type, oid] = meta;
     if (type !== 'blob' || !isRegularFileMode(mode)) continue;
-    files.set(path.resolve(repoRoot, record.slice(tab + 1)), oid);
+    files.set(abs, oid);
   }
   return files;
 }
@@ -980,14 +1363,17 @@ export function listHeadTreeBlobs(
  */
 export function loadTrustedControls(startDir: string, ref: string): TrustedControls {
   const repoRoot = repoRootOf(startDir, ref);
-  assertTrustBaseResolvable(repoRoot, ref);
-  const attributes = attributesChanges(repoRoot, ref);
+  refuseMovedDirectory(startDir, repoRoot);
+  // Resolved once. From here the base is `base.commit`, a commit id: the
+  // name is used again only inside messages.
+  const base = resolveTrustBase(repoRoot, ref);
+  const attributes = attributesChanges(repoRoot, base);
 
   const searchDirs = searchDirsRelativeToRoot(startDir, repoRoot);
 
-  const baseConfig = findControlFileAtRef(repoRoot, ref, searchDirs, CONFIG_FILENAMES);
+  const baseConfig = findControlFileAtRef(repoRoot, base.commit, searchDirs, CONFIG_FILENAMES);
   const headConfig = findControlFileAtRef(repoRoot, 'HEAD', searchDirs, CONFIG_FILENAMES);
-  const baseBaseline = findControlFileAtRef(repoRoot, ref, searchDirs, [BASELINE_FILENAME]);
+  const baseBaseline = findControlFileAtRef(repoRoot, base.commit, searchDirs, [BASELINE_FILENAME]);
   const headBaseline = findControlFileAtRef(repoRoot, 'HEAD', searchDirs, [BASELINE_FILENAME]);
 
   assertBaseSideIsRegularFile(ref, 'config', baseConfig);
@@ -1047,12 +1433,14 @@ export function loadTrustedControls(startDir: string, ref: string): TrustedContr
       .filter((f): f is ControlFile => f !== null)
       .map(f => f.path),
   );
-  proposals.push(...otherControlFilesProposals(controlFileChanges(repoRoot, ref), described));
+  proposals.push(...otherControlFilesProposals(controlFileChanges(repoRoot, base), described));
   proposals.push(...attributesProposals(attributes));
 
   const headBlobs = listHeadTreeBlobs(repoRoot);
   return {
     ref,
+    baseCommit: base.commit,
+    baseRefName: base.refName,
     repoRoot,
     config,
     configPath: baseConfig?.path ?? null,

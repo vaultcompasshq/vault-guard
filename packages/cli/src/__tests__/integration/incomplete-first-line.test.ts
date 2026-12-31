@@ -117,7 +117,7 @@ describe('INCOMPLETE is the first line on stderr', () => {
       initRepo(d);
       write(d, 'src/ok.ts', 'export const ok = 1;\n');
       commitAll(d, 'base');
-      git(d, ['tag', 'base']);
+      git(d, ['branch', 'base']);
       write(d, 'docs/setup.md', LOW);
       commitAll(d, 'head');
       const stubDir = fresh('vg-first-stub-');

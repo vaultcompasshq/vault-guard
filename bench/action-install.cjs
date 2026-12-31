@@ -279,6 +279,10 @@ const PLANTED_MARKER = 'PLANTED-NODE-MODULES-COPY-RAN';
 // (mkdir, dirname, tee) comes from the base system directories.
 const STEP_TOOLS = ['node', 'npm', 'npx', 'git'];
 
+function revParse(repo, name) {
+  return execFileSync('git', ['rev-parse', '--verify', name], { cwd: repo, encoding: 'utf8' }).trim();
+}
+
 // One case: one action.yml revision, one shape of hostile checkout.
 async function runCase({ caseId, actionFile, scenario, packages, version, root, toolBin }) {
   const workDir = path.join(root, caseId);
@@ -330,6 +334,12 @@ async function runCase({ caseId, actionFile, scenario, packages, version, root, 
       },
       runnerTemp,
       workspace,
+      // The pull request event, as a head checkout sees it.
+      baseRef: 'main',
+      eventName: 'pull_request',
+      eventSha: '',
+      headSha: revParse(workspace, 'HEAD'),
+      baseSha: revParse(workspace, 'refs/remotes/origin/main'),
     };
 
     const outputFile = path.join(workDir, 'github-output');
@@ -343,7 +353,7 @@ async function runCase({ caseId, actionFile, scenario, packages, version, root, 
     // everything after it is wrappers plus the base system directories.
     //
     // GITHUB_BASE_REF is set because pull_request is the run this boundary is
-    // about, and it is what makes the run step pass --trust-base origin/main.
+    // about, and it is what makes the run step pass --trust-base.
     // Like GITHUB_WORKSPACE and GITHUB_OUTPUT it comes from the runner rather
     // than from a step's env: mapping. Everything a STEP declares comes out of
     // action.yml and nowhere else.

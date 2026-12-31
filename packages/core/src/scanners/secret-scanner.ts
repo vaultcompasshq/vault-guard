@@ -1,8 +1,9 @@
 import fs from 'fs';
-import { valueFields } from '../value-digest';
+import { boundLineSha, lineFields, valueFields } from '../value-digest';
 import { SecretMatch, type ContentDemotion } from '../types';
 import {
   GROUP_MIN,
+  LineFields,
   RunIndex,
   dataShape,
   encodedPayloadDemotion,
@@ -12,13 +13,15 @@ import {
 } from '../utils/data-shape';
 import { VaultGuardConfig } from '../config';
 import { shannonEntropy, DEFAULT_ENTROPY_THRESHOLD } from '../utils/entropy';
+import { severityRank } from '../utils/fail-on';
 import { isPlaceholderSecret, isNonSecretConnectionString, isSampleJwt, isRedactedTemplateValue, isEnvVarNameToken, isCodeIdentifierReference, isPasswordHash, isPemHeaderWithoutBody, isSequentialRunPlaceholder, isShortDockerPatExample } from '../utils/placeholder';
 import { applyPathAwareSeverity } from '../utils/path-severity';
 import { contextPathFor } from '../utils/path-parts';
 import { decodeTextBuffer } from '../utils/text-decode';
 import { LOW_PRECISION_PATH_DOWNGRADE_IDS } from '../utils/path-downgrade-ids';
-import { findInlineTestRegions, isInsideInlineTestRegion } from '../utils/inline-test-context';
-import { shouldSuppressDocContextMatch, isInsidePythonTripleQuoted } from '../utils/doc-context';
+import { findInlineTestRegions } from '../utils/inline-test-context';
+import { lineNamesSearchConfig, pythonTripleQuotedRegions, shouldSuppressDocContextMatch } from '../utils/doc-context';
+import { isInsideSortedRanges, overlapTest, type OffsetRange } from '../utils/offset-ranges';
 import {
   validateRegexLength,
   validateRegexSafety,
@@ -288,6 +291,35 @@ const BUILTIN_PATTERNS: ReadonlyMap<string, PatternEntry> = new Map([
 const GENERIC_ASSIGNMENT_IDS = new Set(['secret-generic', 'api-key-generic', 'password-in-code']);
 
 /**
+ * Built-in rules whose match is a fixed keyword, a separator and then the
+ * value: the match does not start with the value, so what sits before the
+ * match is not part of it. Read by {@link SecretScanner} when it decides
+ * whether a match is a complete token (see `bindLines`). A rule belongs here
+ * only if nothing before its value can hold value material and no character
+ * in {@link VALUE_OPENERS} is in its value class.
+ */
+const KEYWORD_LED_IDS = new Set([
+  'mistral',
+  'together-ai',
+  'deepseek',
+  'aws-secret-context',
+  'cloudflare-token',
+  'bearer-token',
+  'api-key-generic',
+  'secret-generic',
+  'password-in-code',
+]);
+
+/** Characters that open or separate a value and that no rule's value class holds. */
+const VALUE_OPENERS = new Set([' ', '\t', '\n', '\r', '"', "'", '`', '=', ':', '(', '[', '{', ',']);
+
+/** What may follow a complete token on its line, after at most one closing quote. */
+const VALUE_CLOSERS = new Set([' ', '\t', '\r', ',', ';', ')', ']', '}']);
+
+/** How far past a match the whole-token check reads before it gives up and says no. */
+const WHOLE_TOKEN_TAIL_MAX = 256;
+
+/**
  * Rules exempt from {@link isSequentialRunPlaceholder}.
  *
  * That check suppresses outright, and the only thing that makes suppression
@@ -423,16 +455,6 @@ export function getBuiltinPatternDocEntries(): BuiltinPatternDocEntry[] {
     regexFlags: entry.regex.flags,
   }));
 }
-
-// ---------------------------------------------------------------------------
-// Severity ranking (higher = worse)
-// ---------------------------------------------------------------------------
-const SEVERITY_RANK: Record<SecretMatch['severity'], number> = {
-  critical: 4,
-  high:     3,
-  medium:   2,
-  low:      1,
-};
 
 // ---------------------------------------------------------------------------
 // SecretScanner
@@ -625,6 +647,25 @@ export class SecretScanner {
       });
     }
 
+    // Facts about the whole file, or a whole line of it, that a check below
+    // needs for every match. One line can hold every match in the file, so
+    // each fact is worked out when first needed and kept: working it out per
+    // match makes the scan quadratic in the file's size.
+    let tripleQuoted: OffsetRange[] | undefined;
+    const inTripleQuotes = (offset: number): boolean =>
+      isInsideSortedRanges((tripleQuoted ??= pythonTripleQuotedRegions(content)), offset);
+    let contextPath: string | undefined;
+    let searchConfigLine = 0;
+    let searchConfigAnswer = false;
+    const namesSearchConfig = (line: number, text: string): boolean => {
+      // The last line only: a rule's matches come in order.
+      if (line !== searchConfigLine) {
+        searchConfigAnswer = lineNamesSearchConfig(text);
+        searchConfigLine = line;
+      }
+      return searchConfigAnswer;
+    };
+
     for (const [type, entry] of patternsForRun) {
       const { regex, severity, minEntropy, aggressivePlaceholder, connectionString, valueBearing } =
         entry;
@@ -679,7 +720,7 @@ export class SecretScanner {
         if (
           GENERIC_ASSIGNMENT_IDS.has(type) &&
           opts?.filePath?.endsWith('.py') &&
-          isInsidePythonTripleQuoted(content, match.index)
+          inTripleQuotes(match.index)
         ) {
           continue;
         }
@@ -748,10 +789,11 @@ export class SecretScanner {
           opts?.filePath &&
           shouldSuppressDocContextMatch(
             type,
-            contextPathFor(opts.filePath, opts.pathRoot),
+            (contextPath ??= contextPathFor(opts.filePath, opts.pathRoot)),
             rawValue,
             fullMatch,
             lineContent,
+            text => namesSearchConfig(line, text),
           )
         ) {
           continue;
@@ -822,7 +864,88 @@ export class SecretScanner {
     const { kept, displaced } = this.deduplicateTracked(raw);
     const tested = this.applyInlineTestSeverity(kept, content, opts?.filePath);
     const demoted = this.applyContentDemotion(tested, displaced, content, opts?.filePath);
-    return this.assignGroupSlots(demoted, content);
+    const bound = this.bindLines(demoted, kept, displaced, content, lineIndex);
+    return this.assignGroupSlots(bound, content);
+  }
+
+  /**
+   * Give every value-bearing match its {@link MatchLine}: a digest of the
+   * whole line (or lines) it touches, and whether it is a complete token
+   * there.
+   *
+   * The digest is what a baseline entry is bound to. A rule's match ends
+   * where its character class ends, which can be before the value does, so
+   * the matched text alone does not say the value is unchanged; the line
+   * does. Each distinct line is hashed once, however many matches sit on it.
+   *
+   * `wholeToken` is for a baseline entry written before entries carried a
+   * line digest. Such an entry recorded the matched text only, and it is
+   * applied only where that text is provably the whole of what it stood for:
+   *
+   *  - nothing follows the match on its line but one closing quote and
+   *    closing punctuation or whitespace (checked over a bounded distance);
+   *  - for a rule whose match starts with the value, the character before it
+   *    is one that opens or separates a value, never one a value could
+   *    contain;
+   *  - nothing the overlap dedupe dropped in its favour reaches past its end,
+   *    and nothing dropped starts before it except a built-in rule whose
+   *    match is a keyword, a separator and then the value.
+   *
+   * A match restored by the content demotion was itself dropped by dedupe, so
+   * it is never a whole token.
+   */
+  private bindLines(
+    matches: SecretMatch[],
+    kept: SecretMatch[],
+    displaced: SecretMatch[][],
+    content: string,
+    lineIndex: number[],
+  ): SecretMatch[] {
+    if (!matches.some(m => m.valueDigest !== undefined)) return matches;
+    const id = (m: SecretMatch): string => `${m.type}\0${m.offset}\0${m.matchLength}`;
+    const lost = new Map<string, SecretMatch[]>();
+    kept.forEach((k, i) => lost.set(id(k), displaced[i] ?? []));
+    const shaByLines = new Map<string, string>();
+    return matches.map(m => {
+      if (m.valueDigest === undefined) return m;
+      const end = m.offset + m.matchLength;
+      const lastLine = this.lineFromIndex(lineIndex, Math.max(m.offset, end - 1));
+      const span = `${m.line}:${lastLine}`;
+      let sha = shaByLines.get(span);
+      if (sha === undefined) {
+        const lines: string[] = [];
+        for (let n = m.line; n <= lastLine; n++) lines.push(this.lineContentAt(content, lineIndex, n));
+        sha = boundLineSha(lines);
+        shaByLines.set(span, sha);
+      }
+      const dropped = lost.get(id(m));
+      const whole = dropped !== undefined && this.isWholeToken(content, m, dropped);
+      return { ...m, ...lineFields(sha, whole) };
+    });
+  }
+
+  /** See {@link bindLines}. Fails toward false: an unsure answer means the old entry is not applied. */
+  private isWholeToken(content: string, m: SecretMatch, dropped: SecretMatch[]): boolean {
+    const start = m.offset;
+    const end = start + m.matchLength;
+    const keywordLed = (type: string): boolean => KEYWORD_LED_IDS.has(type) && !this.extraPatternIds.has(type);
+    if (!keywordLed(m.type) && start > 0 && !VALUE_OPENERS.has(content[start - 1])) return false;
+
+    let i = end;
+    if (i < content.length && (content[i] === '"' || content[i] === "'" || content[i] === '`')) i++;
+    for (let seen = 0; i < content.length && content[i] !== '\n'; i++, seen++) {
+      if (seen >= WHOLE_TOKEN_TAIL_MAX || !VALUE_CLOSERS.has(content[i])) return false;
+    }
+
+    for (const d of dropped) {
+      if (d.offset + d.matchLength > end) return false;
+      if (d.offset < start && !keywordLed(d.type)) return false;
+      // A keyword-led rule dropped in favour of this match: its value starts
+      // where this match does only if the character before is not one its
+      // value class could hold, which the opener set guarantees.
+      if (d.offset < start && !VALUE_OPENERS.has(content[start - 1])) return false;
+    }
+    return true;
   }
 
   /**
@@ -879,8 +1002,8 @@ export class SecretScanner {
 
     // Restored matches get the in-file test step they would have had if kept.
     const restored = this.applyInlineTestSeverity(restore, content, filePath);
-    const overlapsKept = (r: SecretMatch): boolean =>
-      notDemoted.some(k => r.offset < k.offset + k.matchLength && k.offset < r.offset + r.matchLength);
+    // `matches` is dedupe's output, so `notDemoted` is in offset order.
+    const overlapsKept = overlapTest(notDemoted);
     const survivors = this.deduplicateMatches(restored).filter(r => !overlapsKept(r));
     if (survivors.length === 0) return out;
     return [...out, ...survivors].sort((a, b) => a.offset - b.offset || a.line - b.line);
@@ -903,8 +1026,9 @@ export class SecretScanner {
     if (!enough) return matches;
     const shape = dataShape(content);
     if (!hasSlots(shape)) return matches;
+    const lineFields = new LineFields();
     return matches.map(m => {
-      const slot = groupSlot(shape, content, m);
+      const slot = groupSlot(shape, content, m, lineFields);
       return slot === undefined ? m : { ...m, groupSlot: slot };
     });
   }
@@ -930,7 +1054,7 @@ export class SecretScanner {
       if (
         m.severity !== 'low' &&
         LOW_PRECISION_PATH_DOWNGRADE_IDS.has(m.type) &&
-        isInsideInlineTestRegion(regions, m.offset)
+        isInsideSortedRanges(regions, m.offset)
       ) {
         return { ...m, severity: 'low' as const };
       }
@@ -1067,8 +1191,8 @@ export class SecretScanner {
         const overlaps = cStart < eEnd && eStart < cEnd;
         if (!overlaps) continue;
 
-        const existingRank = SEVERITY_RANK[existing.severity];
-        const candidateRank = SEVERITY_RANK[candidate.severity];
+        const existingRank = severityRank(existing.severity);
+        const candidateRank = severityRank(candidate.severity);
 
         if (candidateRank > existingRank) {
           // Candidate is more severe -- replace existing.

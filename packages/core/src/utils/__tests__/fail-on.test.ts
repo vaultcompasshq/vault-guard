@@ -38,6 +38,24 @@ describe('fail-on threshold', () => {
     expect(meetsFailThreshold('low', 'low')).toBe(true);
   });
 
+  // The types rule these out, but a caller of the library that skips config
+  // validation can hand the scanner any value. Three of them are names every
+  // plain object has.
+  describe.each(['urgent', 'constructor', 'toString', '__proto__', '', undefined])(
+    'a severity that is none of the four: %p',
+    name => {
+      const odd = name as SecretMatch['severity'];
+
+      it.each(['low', 'medium', 'high', 'critical'] as const)('blocks at threshold %s', threshold => {
+        expect(meetsFailThreshold(odd, threshold)).toBe(true);
+      });
+
+      it('still never blocks when the threshold is "none"', () => {
+        expect(meetsFailThreshold(odd, 'none')).toBe(false);
+      });
+    },
+  );
+
   it('counts only blocking matches, not all matches', () => {
     const r = results('low', 'low', 'high', 'critical');
     expect(countBlockingMatches(r, 'medium')).toBe(2);

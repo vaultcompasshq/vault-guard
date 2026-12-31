@@ -294,6 +294,16 @@ describe('PreCommitHook', () => {
       }
     });
 
+    it('does not take core.hooksPath from a repository made of ordinary files (git 2.38 and newer)', () => {
+      const planted = path.join(testDir, 'planted');
+      execSync('git init -q --bare planted', { cwd: testDir, stdio: 'ignore' });
+      execSync('git config --file config core.hooksPath /elsewhere', { cwd: planted, stdio: 'ignore' });
+      expect(preCommitHook.getEffectiveHooksDir(planted)).toEqual({
+        hooksDir: path.join(planted, '.git', 'hooks'),
+        viaHooksPath: false,
+      });
+    });
+
     it('with core.hooksPath set the way husky 9 sets it, installs into the tracked .husky/pre-commit, never the generated dir', () => {
       // core.hooksPath=.husky/_ is husky 9's GENERATED, gitignored
       // directory -- husky's own prepare script rewrites it on every

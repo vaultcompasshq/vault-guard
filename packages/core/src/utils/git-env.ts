@@ -1,4 +1,28 @@
 /**
+ * Git takes a directory holding HEAD, objects and refs for a repository, and
+ * those can be committed files. With this it uses one only when told to by
+ * GIT_DIR. See utils/committed-repository.ts, which covers git before 2.38.
+ */
+export const NO_BARE_DISCOVERY: readonly string[] = ['-c', 'safe.bareRepository=explicit'];
+
+/**
+ * Configuration set on the command line of every git call that reads the base,
+ * the head or the file set. The command line outranks every file git reads
+ * configuration from. A replace ref stands in for another object, and a
+ * commit-graph file holds parents of its own; neither is recorded by a commit.
+ */
+export const GIT_PINS: readonly string[] = [
+  '-c',
+  'core.useReplaceRefs=false',
+  '-c',
+  'core.commitGraph=false',
+  ...NO_BARE_DISCOVERY,
+];
+
+/** /dev/null is not a directory, so nothing can exist under it. */
+const NO_GRAFT_FILE = '/dev/null/vault-guard-no-grafts';
+
+/**
  * git's local-repository variables, the set `git rev-parse --local-env-vars`
  * prints, MINUS `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`: those two carry
  * configuration, not repository location, and containers commonly pass
@@ -24,8 +48,8 @@ export const CLEAN_GIT_ENV_STRIPPED: readonly string[] = [
 
 /**
  * A copy of `process.env` with git's local-repository variables removed and
- * `GIT_OPTIONAL_LOCKS=0` and `GIT_NO_REPLACE_OBJECTS=1` added (design
- * 2026-10-12, section 6).
+ * `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_REPLACE_OBJECTS=1` and a `GIT_GRAFT_FILE`
+ * that cannot exist added (design 2026-10-12, section 6).
  *
  * The plain and pull-request file sets describe the work tree. A pre-commit
  * hook's `GIT_INDEX_FILE` (or a stray `GIT_DIR`) is not the work tree: a
@@ -57,6 +81,8 @@ export function cleanGitEnv(
   // Hardening for persistent self-hosted workspaces; an Action checkout never
   // fetches refs/replace.
   env.GIT_NO_REPLACE_OBJECTS = set.GIT_NO_REPLACE_OBJECTS;
+  // No grafts: a commit's parents are the ones it records.
+  env.GIT_GRAFT_FILE = NO_GRAFT_FILE;
   return env;
 }
 

@@ -12,10 +12,13 @@ import {
   dropHeaderOnlyTwins,
   type TrackedEntry,
   isInsideGitWorkTree,
+  refuseCommittedRepository,
   DiagnosticBus,
   loadBaseline,
   BaselineRefusedError,
   applyBaseline,
+  BASELINE_POSITIONAL_DETAIL,
+  BASELINE_UNBOUND_DETAIL,
   BASELINE_OUTDATED_DETAIL,
   primeContentFingerprints,
   ContentKeyRun,
@@ -34,6 +37,9 @@ import {
   listTrackedIgnoredFiles,
   BINARY_FAMILIES,
   climbsOut,
+  escapePathText,
+  linkInWorkingTree,
+  isDirectoryAtBase,
   type FailOnThreshold,
   type PullRequestSkips,
   type TrustBaseReport,
@@ -294,6 +300,55 @@ export async function scanCommand(
           return true;
         }
       })();
+      // A pull request can turn the named directory, or one on the way to it,
+      // into a link to somewhere else, and the scan would then not cover what
+      // the caller named. A name that was no directory is judged as it is.
+      const link = ((): string | null => {
+        try {
+          const above = linkInWorkingTree(dirname(given), controls.repoRoot);
+          if (above !== null || !fs.lstatSync(given).isSymbolicLink()) return above;
+          // Whatever the link leads to now, a file or nothing included: when
+          // the name was a directory before the change, its files are gone
+          // from what the caller named.
+          const named = relative(controls.repoRoot, pathJoin(canonicalPath(dirname(given)), basename(given)));
+          return !climbsOut(named) && !isAbsolute(named) && isDirectoryAtBase(controls, named) ? named : null;
+        } catch {
+          return null; // Not on disk: reported below, or by the scan itself.
+        }
+      })();
+      if (link !== null) {
+        console.error(
+          chalk.red('❌ Cannot establish the trust base:'),
+          chalk.white(
+            `the scan target ${escapePathText(target)} goes through "${escapePathText(link)}", a symlink in the checkout, so the change being ` +
+              'judged can decide what is scanned. Name the directory it points to. Nothing was scanned.',
+          ),
+        );
+        return COULD_NOT_RUN_EXIT;
+      }
+      // The same for a plain file where a directory was: the files the
+      // caller named are somewhere else now, and a scan of the one file
+      // would pass over them.
+      const replaced = ((): string | null => {
+        try {
+          const now = fs.lstatSync(given);
+          if (now.isSymbolicLink() || now.isDirectory()) return null;
+          const named = relative(controls.repoRoot, pathJoin(canonicalPath(dirname(given)), basename(given)));
+          return !climbsOut(named) && !isAbsolute(named) && isDirectoryAtBase(controls, named) ? named : null;
+        } catch {
+          return null; // Not on disk: reported below, or by the scan itself.
+        }
+      })();
+      if (replaced !== null) {
+        console.error(
+          chalk.red('❌ Cannot establish the trust base:'),
+          chalk.white(
+            `the scan target ${escapePathText(target)} was a directory at the trust base and is a file now, so the change being ` +
+              'judged can decide what is scanned. Name the directory its files moved to, or scan the repository root. Nothing was scanned.',
+          ),
+        );
+        return COULD_NOT_RUN_EXIT;
+      }
       const abs = namedFileLink ? pathJoin(canonicalPath(dirname(given)), basename(given)) : canonicalPath(given);
       const rel = relative(controls.repoRoot, abs);
       if (climbsOut(rel) || isAbsolute(rel)) {
@@ -480,6 +535,7 @@ export async function scanCommand(
     let results;
 
     if (staged) {
+      refuseCommittedRepository(cwd);
       if (!isInsideGitWorkTree(cwd)) {
         console.error(chalk.red('❌ Error:'), chalk.white('Not a git repository (or outside a work tree).'));
         flushDeferred();
@@ -702,6 +758,7 @@ export async function scanCommand(
       suppressed: baselineSuppressed,
       legacySuppressed: baselineLegacySuppressed,
       legacyFileDigestSuppressed: baselineLegacyFileDigests,
+      unboundNotApplied: baselineUnboundNotApplied,
     } = applyBaseline(
       results,
       baselineLoad,
@@ -725,8 +782,8 @@ export async function scanCommand(
     // header-only entries are derived there, against the same cap.
     if (contentKeys.capExceeded) diagnostics.push(contentKeyCapDiagnostic(contentKeys));
     // A baseline written before vg-fp-v3 (content keys) or vg-fd-v2 (file
-    // digests) still matches throughout 1.15.x, and the old forms are dropped
-    // no earlier than 1.16.0; the run says so on every
+    // digests) still matches throughout 1.16.x, and the old forms are dropped
+    // no earlier than 1.17.0; the run says so on every
     // surface, with the command that regenerates it.
     const legacyContentKeys = baselineLegacySuppressed - baselineLegacyFileDigests;
     const legacyFormat =
@@ -745,6 +802,35 @@ export async function scanCommand(
           matches: baselineLegacySuppressed,
           ...(baselineLegacyFileDigests > 0 ? { file_digest_matches: baselineLegacyFileDigests } : {}),
           detail: BASELINE_OUTDATED_DETAIL,
+        },
+      });
+    }
+    // A file with no entries list knows where a finding was and nothing about
+    // its value. It is still honoured, and the run says what that accepts.
+    const baselinePositional = (baselineLoad.entries ?? null) === null ? baselineSuppressed : 0;
+    if (baselinePositional > 0) {
+      diagnostics.push({
+        code: 'baseline.outdated',
+        severity: 'warning',
+        ctx: {
+          path: baselineDiagnosticPath,
+          legacy_format: 'positional',
+          matches: baselinePositional,
+          detail: BASELINE_POSITIONAL_DETAIL,
+        },
+      });
+    }
+    // A finding that matched an entry without a line_digest and is not a
+    // complete token on its line was not suppressed. It is reported like any
+    // finding; this says why the baseline did not cover it and how to fix it.
+    if (baselineUnboundNotApplied > 0) {
+      diagnostics.push({
+        code: 'baseline.entry_not_applied',
+        severity: 'warning',
+        ctx: {
+          path: baselineDiagnosticPath,
+          findings: baselineUnboundNotApplied,
+          detail: BASELINE_UNBOUND_DETAIL,
         },
       });
     }
@@ -1042,6 +1128,22 @@ export async function scanCommand(
         chalk.yellow(
           `Baseline outdated: ${baselineLegacySuppressed} of those matched an entry in the old ${oldFormat} format. ` +
             BASELINE_OUTDATED_DETAIL,
+        ),
+      );
+    }
+    if (baselinePositional > 0) {
+      console.log(
+        chalk.yellow(
+          `Baseline outdated: ${baselinePositional} of those matched a baseline file that has no entries list. ` +
+            BASELINE_POSITIONAL_DETAIL,
+        ),
+      );
+    }
+    if (baselineUnboundNotApplied > 0) {
+      console.log(
+        chalk.yellow(
+          `Baseline entry not applied: ${baselineUnboundNotApplied} finding(s) matched a baseline entry that has no line_digest. ` +
+            BASELINE_UNBOUND_DETAIL,
         ),
       );
     }

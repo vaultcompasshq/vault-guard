@@ -275,28 +275,35 @@ accepted, and stayed green, after the action started refusing it.
 
 Passing the semver pattern proves the input names a version. It says nothing
 about whether that version understands the arguments this tag is about to hand
-it, and the input exists precisely so a consumer can pin a scanner OTHER than
-the one the tag shipped with. Version skew is therefore a supported
-configuration that can produce an unsupported argument vector.
+it, or makes the checks this tag relies on, and the input exists precisely so a
+consumer can pin a scanner OTHER than the one the tag shipped with. Version skew
+is therefore a supported configuration that can produce an unsupported argument
+vector, or a run by older rules than the tag was written for.
 
-The step declares the oldest scanner this tag can drive and refuses anything
-below it, naming both numbers and the flag that set the floor. The floor is a
-property of THE FLAGS THIS TAG PASSES rather than of the tag number: raise it in
-the same commit that starts passing a newer flag. Today it is 1.7.0, set by
-`--trust-base`.
+The step declares the oldest scanner this tag can be run with and refuses
+anything below it, on every event, naming both numbers and what set the floor.
+The floor is a property of WHAT THIS TAG PASSES AND RELIES ON rather than of the
+tag number: raise it in the same commit that starts passing a newer flag or
+starts relying on a newer check. Through tag v1.15.5 it was 1.7.0, set by the
+`--trust-base` flag. Today it is 1.16.0: a scanner from 1.7.0 to 1.15.5 accepts
+every argument this tag passes and runs to the end, without the checks 1.16.0
+added to how `--trust-base` reads the base commit and to how a baseline entry is
+matched, so the tag refuses it.
 
-The comparison is component by component and never textual, because `1.10.0`
-sorts below `1.7.0` as a string and above it as a version, so a lexicographic
+The comparison is component by component and never textual, because `1.100.0`
+sorts below `1.16.0` as a string and above it as a version, so a lexicographic
 check would refuse the newer scanner the floor exists to keep.
 
 **Enforced by:** the floor cases in `action-path-validation.test.ts`, which
-include `1.10.0` on the accepted side and `1.6.9` on the refused side, plus a
-case asserting the action never defaults to a version it would itself refuse.
+include `1.100.0` on the accepted side and `1.9.0` and `1.15.5` on the refused
+side, plus a case asserting the action never defaults to a version it would
+itself refuse.
 
 ## On a pull request, `version` may not pin BACKWARD
 
-The floor above is flag compatibility, and it is not the control for version
-choice: it admits everything at or above 1.7.0. On a same-repo `pull_request`
+The floor above is compatibility, and it is not the control for version choice:
+it admits everything at or above its own number, and that number moves only when
+the tag needs something newer from the scanner. On a same-repo `pull_request`
 event GitHub runs the workflow file from the HEAD, so `version:` is written by
 the pull request being judged. Once a second version exists, that is a bypass
 with an innocent shape -- deleting a security step reads as deleting a security
@@ -311,12 +318,13 @@ accepted whatever its rules turn out to be.
 
 Four properties, each load-bearing:
 
-- `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold different
-  numbers (`VG_MIN` is 1.7.0 and `VG_TAG_SCANNER` is 1.15.5 in `action.yml`; they
-  were equal when this entry was written, and the claim that they stay equal is
-  false) and mean different things: the floor is the oldest scanner that
-  understands this tag's flags, this is the tested scanner the tag ships. One
-  constant serving both is how raising one silently raises the other.
+- `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold the same
+  number today (both are 1.16.0 in `action.yml`, as both were 1.7.0 when this
+  entry was written; from 1.8.0 through 1.15.5 the tag scanner was ahead of a
+  floor of 1.7.0, and the claim that they stay equal is false) and mean
+  different things: the floor is the oldest scanner this tag can be run with,
+  this is the tested scanner the tag ships. One constant serving both is how
+  raising one silently raises the other.
 - The comparison is against that hardcoded constant, never against anything
   derived from an input. `inputs.version` looks identical whether a consumer
   pinned the current version or the default supplied it, so the step cannot tell
@@ -365,25 +373,28 @@ else.
   safety: a push to an UNPROTECTED feature branch runs that branch's own
   workflow file, written by the same author, with `GITHUB_BASE_REF` empty, so it
   is as author-controlled as a pull request and the rule does not cover it.
-- It costs consumers something now. The tag scanner is 1.15.5 and older
-  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3 or 1.15.4 is refused on
-  every pull request (and, per the fork bullet above, on forks too). The entry
-  once said it cost nothing; that stopped being true when 1.8.0 shipped.
+- It costs consumers something now. The tag scanner is 1.16.0 and older
+  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3, 1.15.4 or 1.15.5 is refused on
+  every pull request (and, per the fork bullet above, on forks too). With the
+  flag floor at 1.16.0 as well, each of them is refused on every other event
+  too, by the floor and with its message. The entry once said it cost nothing;
+  that stopped being true when 1.8.0 shipped.
 
 **Enforced by:** the `pinning the scanner backward on a pull request` cases in
 `action-path-validation.test.ts`. The behavioural cases drive the real step text
 with the tag-scanner constant advanced one minor version and assert the
 replacement matched, so deleting the constant turns them red; that advanced
 copy is a synthetic future, not the file as shipped. The unmodified file is
-covered by the case `refuses a 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.x, 1.13.0,
-1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2,
-1.15.3 or 1.15.4 pin on a pull request against the file as shipped`, which pins
-today's real gap between the two floors, the same-minor-lower-patch arm included
-(1.15.4 against 1.15.5).
-The case `refuses a pull request pinned to a lower patch at the same
-major.minor`, written when the shipped patch was 0 and that arm had no
-published version to refuse, drives it on a copy with the patch constant raised
-by 2, asserting the replacement matched. Plus a drift case tying
+covered by the case `refuses every published scanner older than the one this
+tag ships, on a push and on a pull request, against the file as shipped`, which
+runs 1.7.0 through 1.15.5 on both events. The two floors are one number today,
+so the flag floor answers for every one of them, no published version lands
+between the two, and the pull-request comparison itself is exercised on the
+advanced copies only. The shipped tag scanner's patch is 0, so the
+same-minor-lower-patch arm has no published version to refuse; the case
+`refuses a pull request pinned to a lower patch at the same major.minor` drives
+it on a copy with the patch constant raised by 2, asserting the replacement
+matched. Plus a drift case tying
 `VG_TAG_SCANNER_*`, the `version` input's default and
 `packages/cli/package.json` to one number, a case proving the flag floor answers
 first for a version below BOTH, and the bash 3.2 mirror in
@@ -406,7 +417,7 @@ or the other, as of 1.7.1:
 - `action.yml`, `VG_TAG_SCANNER_MAJOR/MINOR/PATCH` -- the SCANNER version again,
   as the constant the pull-request rule above compares against. It moves with
   the published packages, unlike `VG_MIN_*` next to it, which moves only when
-  this tag starts passing a newer flag
+  this tag starts passing a newer flag or relying on a newer check
 - `scripts/test-action-path-validation.sh`, `TAG_SCANNER_*` and `MIN_*` -- the
   bash 3.2 hand copy of both, which that script now checks against `action.yml`
   rather than trusting
@@ -1417,6 +1428,41 @@ each match's rule, line, offset, length and value digest, and from 1.12.0 its
 severity and demotion reason (CLI `data-file-retime.test.ts`, `A23: a
 re-timed copy keeps its demotion`).
 
+## A scan is linear in file size for these shapes
+
+**The rule:** no step the scanner repeats for each match reads the whole line,
+the whole file, or a list that grows with the file. One line, or one file, can
+hold every match, so such a step makes the scan quadratic. A fact about a line
+or a file is worked out once, when a match first needs it, and looked up after
+that. The shapes this is held to: many matches on one line of a documentation
+file; many matches in a Python file, with and without triple-quoted strings;
+a long stack of test attributes in a Rust file; many matches in one field of a
+delimited table; and one value repeated on many lines that differ between two
+copies of a file. The budget above cannot stand in for this: it is read after
+the scan returns, and pairing two copies is outside it.
+
+**Enforced by:** `pythonTripleQuotedRegions` and the `namesSearchConfig`
+argument in `packages/core/src/utils/doc-context.ts`;
+`packages/core/src/utils/offset-ranges.ts`; `LineFields` in
+`packages/core/src/utils/data-shape.ts`; the Rust finder in
+`packages/core/src/utils/inline-test-context.ts`; `OpenCopies` in
+`packages/core/src/utils/content-source.ts`. Timing:
+`per-match-cost-timing.test.ts`, one case per shape. The regexes have their
+own, `redos-timing.test.ts`. Answers: `offset-ranges.test.ts`,
+`doc-context.test.ts` (`pythonTripleQuotedRegions`, `the search-config words
+on a line`), `data-shape.test.ts` (`gives the same slots with one LineFields
+for the copy as with a fresh one per match`), `inline-test-context.test.ts`
+(`judges every attribute of a stack by the item under the whole stack`),
+`merge-copies.test.ts` (`a repeated value pairs on equal lines first, then
+lowest severity first, and each copy once`).
+
+**Known limits.** The two lookups in `offset-ranges.ts` replaced walks that
+were too cheap to time at a reasonable size, so tests hold their answers and
+not their cost. An `extra_patterns` regex is the user's own and can be
+slow on its own account. Matching findings against a baseline that holds one
+value many times still compares every entry of that value with every finding
+of it.
+
 ## A content demotion lowers a finding, never removes it, and says why
 
 The rule: a match is lowered to low only when every character of it is in
@@ -2026,15 +2072,17 @@ and deduplicate matches; no output carries it. The raw matched text rides
 on the match under a symbol, inside a holder that JSON and `util.inspect`
 do not show. The `vg-fp-v2` form is computed only by the baseline reader
 and the baseline writer's report, in-process, for compatibility throughout
-1.15.x (dropped no earlier than 1.16.0), and is never written. Each run (`ContentKeyRun`) owns its
-memo and derives at most `CONTENT_KEY_DERIVATION_CAP` keys; a finding past
+1.16.x (dropped no earlier than 1.17.0), and is never written. An entry in
+that form has no `line_digest`, so it applies only to a complete token on its
+line (see the section on the whole source line below). Each run
+(`ContentKeyRun`) owns its memo and derives at most `CONTENT_KEY_DERIVATION_CAP` keys; a finding past
 it publishes no content key at all (only the positional one), never a
 faster form, and the run raises `fingerprint.cap_exceeded`.
 
 The cap bounds scrypt work, so what it stops is a match against an entry in
 a slow form: past it no `vg-fp-v3` entry (and no `vg-fd-v2` file digest, below)
 can suppress a finding. An entry in an old form is matched with one SHA-256,
-so for the compatibility release it still suppresses a finding the cap
+so while the old forms are read it still suppresses a finding the cap
 refused a slow key. That is intended, not a gap: the entry comes from the
 same baseline as every other (the base ref's under `--trust-base`), so a head
 gains nothing by it, and refusing it would turn a repository's accepted
@@ -2125,7 +2173,7 @@ digest and the slow one at most once each per file copy, however many
 findings the file has.
 
 Compatibility is the `vg-fp-v2` treatment, for the same window (throughout
-1.15.x, dropped no earlier than 1.16.0):
+1.16.x, dropped no earlier than 1.17.0):
 an entry holding the plain SHA-256 still suppresses its finding under the
 same count and severity rules, the plain digest is computed in-process only
 to compare, and the run raises `baseline.outdated` (its `legacy_format`
@@ -2280,8 +2328,9 @@ root and run the current text and the published 1.15.5 bytes, which must still
 show the defect. The shim there is the text npm's cmd-shim 8.0.0 writes
 (`fixtures/npm-cmd-shim-8.0.0.json`).
 
-**Known limits.** A PATH that itself names the current directory puts it back
-in the companion's search; the hook does not edit PATH. No case runs pnpm's
+**Known limits.** A relative PATH entry (`.`, or `node_modules\.bin`) is read
+from the current directory, so it puts the repository back in the companion's
+search; the hook does not edit PATH. No case runs pnpm's
 shim, whose text differs from npm's. The branch of `pre-commit.cmd` for `vault-guard` not being
 on the PATH blocks but keeps its older, shorter line. Whether LF or the emoji
 lost cmd.exe its place was not separated; both are gone. The companion is
@@ -2297,6 +2346,91 @@ manager's install has created `.husky/_` there: git finds no hook, nothing
 is scanned and nothing is said. That is husky's design, and it is stated in
 the README; the native hook lives in the common git directory and runs in
 every worktree.
+
+
+## On Windows vault-guard, once running, starts no child process by bare name with the repository as its working directory
+
+This is about what vault-guard itself starts, not about how vault-guard is
+started (see the known limits). A program named without a path is looked for in the child's working directory
+before PATH: libuv, under Node's `child_process`, tries `git.com` and
+`git.exe` there, and cmd.exe tries `git.bat` and `git.cmd` as well.
+vault-guard runs git in the repository it scans, so through 1.15.5 a file of
+that name at its root could run in place of git.
+
+**The rule:** git is started only through `packages/core/src/utils/git-exec.ts`
+(`execGitSync`, `spawnGitSync`, `spawnGit`). On Windows that finds git on the
+PATH the child is given and starts it by absolute path with no shell. It skips
+an empty or relative entry, and an entry that is or resolves into the working
+directory or a repository that holds it. The git found in an entry is resolved
+too, and is passed over when it is a link that lands there or when its real
+path cannot be read; the path started is the one found on PATH, not the one it
+resolves to. A repository that contains the user's
+home directory is not skipped: it is the user's own, and a per-user Git for
+Windows is installed below it. The same holds for the working directory, with
+or without a `.git`: when git runs in the home directory, or in one that
+contains it, an absolute entry inside that directory is taken; an empty or
+relative one is still skipped. Only `git.com` and `git.exe` are looked for, as
+libuv does; a `git.cmd` cannot be started without a shell. Only a regular file
+counts, links followed: a broken link or a junction of that name does not end
+the search. A git once found is kept for the same PATH and working directory;
+a miss is looked up again. When nothing is
+found the start fails with the ENOENT a missing git always gave, never by
+falling back to the bare name. git's argv and the text of errors stay those of
+a bare `git`. `NoDefaultCurrentDirectoryInExePath` is set in the child's
+environment, and by the CLI entry for its own process; core never changes the
+environment of a program that embeds it. Elsewhere the bare name is kept:
+there the working directory is searched only when PATH names it.
+
+**Enforced by:** `git-exec.test.ts`: the `findGitOnWindowsPath` and `how git is
+started` blocks (every platform), and `only git-exec.ts, and the editor
+extension, which starts no git, load child_process`; and
+`windows-git-cwd-search.test.ts`, which is written for the `test (windows)` CI
+job: it is to plant each of the four files at the root of a repository and run
+the built CLI and the exported functions that start git, with the variable
+unset and set, with no git on PATH, and with a PATH entry that leads to the
+repository. Those cases have not yet been run on Windows.
+
+**Known limits.** The launcher is not covered. The rule holds for what the tool
+starts once it is running, and the `pre-commit.cmd` companion sets
+`NoDefaultCurrentDirectoryInExePath` before it looks up any command. Nothing
+sets it for another start through cmd.exe: the CLI entry does so only after
+node has started. npm's `vault-guard.cmd` shim ends in a bare `node` when no
+`node.exe` is beside it, and cmd.exe looks in the working directory first. So
+`vault-guard scan` typed in cmd.exe at the root of a hostile repository can run
+a `node.exe` or `node.cmd` from there, or a `vault-guard.cmd` in place of the
+shim itself. The configs `install-hook` writes for lefthook and pre-commit
+(`vault-guard scan --staged`) may start the shim at the repository root and
+reach a planted `node` the same way, depending on how that manager starts it;
+so may an MCP client that starts the `vault-guard-mcp` shim there. This is read
+from the shim's text and the configs; none of these starts has been run on
+Windows. A user can set `NoDefaultCurrentDirectoryInExePath` (to any value) in
+the environment cmd.exe or the hook manager starts with, or, for a command
+typed by hand, use PowerShell or Git Bash and type the plain name
+`vault-guard`, not `vault-guard.cmd`: those shells do not search the working
+directory for a bare name, but the `.cmd` shim runs in cmd.exe again. The
+variable is not a remedy for an MCP client: a client may not pass an inherited
+variable on to the server it starts, and may look in the working directory for
+the command whatever the variable says. There the remedy is a client
+configuration that names node and the server's script by absolute path.
+
+The rule covers the packages. Repository scripts under
+`scripts/` and `bench/` start git, npm and others by name; they run in this
+repository only. The Action's run script starts git by name as well, from bash,
+which looks for a name without a slash on PATH only. The editor extension
+starts the program its machine-scoped `vaultGuard.executable` setting names, by
+that name, but in its own install directory (`context.extensionPath`) and with
+`NoDefaultCurrentDirectoryInExePath` set for it; no test covers that start.
+Whether an entry, or the git in it, leads into the repository is decided on the
+path `realpath` gives, which is where a chain of links ends, not what it passes
+through. No test covers drives made with `subst`, 8.3 short names or what
+Windows returns for a `\\?\` path. When `realpath` fails for the working
+directory it is compared as written, and an entry that resolves to another
+spelling of it is then not recognised. A git on a drive whose driver gives no
+real path is not found. If the home directory variable
+(`USERPROFILE` on Windows) points inside the scanned repository, that
+repository is taken as the user's own.
+A git found on PATH is trusted, and so is what the user's git configuration
+makes git run.
 
 
 ## The hook's findings message names the recorded remedies, never a bypass flag
@@ -2365,3 +2499,131 @@ reviewed test value`, which runs the command as printed and scans again.
 one value, and the line says so. "Test path" is the path rule alone: a Rust
 `#[cfg(test)]` block in a source file does not count. The MCP server and the
 editor extension do not print the line.
+
+## A baseline entry of a value rule is bound to the whole source line
+
+A rule's match ends where its character class ends, so the matched text is
+used to find an entry and the line decides whether it applies.
+
+**The rule:** an entry with a `line_digest` (`vg-ld-v1`, scrypt over a hash of
+the line or lines the match touches, each trimmed of space, tab and carriage
+return) suppresses a finding only while that digest is equal. An entry without
+one, written by an earlier release, suppresses only a finding that is a
+complete token on its line; an unsure answer is no. A finding such an entry
+did not cover is reported, and the run says so in text and as the diagnostic
+`baseline.entry_not_applied`. The writer never writes a value-bearing entry
+without the digest: past the derivation cap it writes nothing and exits 2. The
+digest is slow for the reason the content fingerprint is, and the inner hash
+never leaves the process.
+
+Two copies of a file (blob and disk, or two conflict stages) with equal matched
+text are still one finding, paired on equal lines first. When their lines
+differ and the match is not a complete token in both, no entry suppresses that
+finding, because an entry describes one of the copies at most.
+
+**Enforced by:** `mergeCopies` in `packages/core/src/utils/content-source.ts`;
+`applyBaseline` in `packages/core/src/baseline.ts`;
+`bindLines` and `isWholeToken` in
+`packages/core/src/scanners/secret-scanner.ts`; `lineDigestV1` and
+`ContentKeyRun` in `packages/core/src/value-digest.ts`; `baselineCommand` in
+`packages/cli/src/commands/baseline.ts`; `baseline-line-binding.test.ts`.
+
+**Known limits.** Any edit to the line, one that leaves the value alone
+included, reports the finding again. Text on another line is not covered.
+
+## The trust base is resolved once, from a name that can mean one thing only
+
+**The rule:** `--trust-base` is resolved to a commit id before anything is
+read, and the config, the baseline and every comparison with the base use that
+id. What is accepted is a closed list, and everything else is exit 2:
+
+- a full commit id, of the length this repository uses;
+- a full ref name (`refs/...`) that git lists under exactly that name;
+- a short name that is one local branch or one remote branch, and no tag;
+- `HEAD`.
+
+Each may be followed by parent steps (`~1`, `^2`) or `^{commit}`, applied to
+the object id and never to the name.
+
+Refused, each with what to pass instead: a name only a tag has, a shortened
+commit id, a `git describe` name, `FETCH_HEAD` and its kind, `@` and `@{...}`,
+the name of a remote alone, a name starting `heads/`, `tags/` or `remotes/`, a
+local branch written like a remote one (`origin/release`, or any configured
+remote) when the remote one is missing, and `refs/remotes/<remote>/HEAD` when it
+is not a symbolic ref. A git call that fails is exit 2, never "no such ref", an
+absent file or a different tree. Replace refs, grafts and the commit-graph file
+are not read.
+
+Under `auto` the Action passes a commit id. On `pull_request` with GitHub's own
+merge checked out (HEAD is `github.sha`, two parents, the second the pull
+request's head) it is the first parent; otherwise it is the event's base commit.
+A ref in the checkout never chooses it: when a workflow checks out a fork,
+`origin` is the fork. `refs/remotes/origin/<base>` has to be there and is only
+compared: a config or baseline in the scan path's directory or above it that
+differs is exit 2. The pull request's head commit has to be HEAD, a parent of
+HEAD or an ancestor of it: otherwise the pull request is not what is checked out,
+and the step is exit 2, with an explicit `trust-base` input as well.
+
+The rules are looked for from the run's directory upward, so the change may not
+decide which directory that is. With `--trust-base`, a run whose directory was
+reached through a symlink in a checkout, or is a submodule, is exit 2. The Action
+checks every part of its `path` input the same way. A symlink outside any
+repository is fine, and so is a checkout in a directory of the workspace, or one
+inside another checkout when it contains the pull request. A scan target that goes
+through a directory symlink in the checkout is exit 2 as well, and so is one that
+was a directory at the base and is a symlink or a plain file now. Any other named
+symlink is judged as the link it is. A symlink below a named directory is not
+followed and is not a stop: a scan of a directory covers the files in it, not
+what a link in it points to. Scan the root on pull requests to cover those.
+
+**Enforced by:** `resolveTrustBase`, `resolveName` and `loadTrustedControls` in
+`packages/core/src/trust-base.ts`; `trust-base-ref.test.ts`;
+`action-run-script.test.ts` (`passes --trust-base on a pull_request event and
+nowhere else`, and the block `the base commit of a pull request`);
+`refuseMovedDirectory` in the same file and `moved-path.test.ts`.
+
+**Known limits.** On a disk that ignores case (macOS by default), two remote
+branches whose names differ only in case share one file, so after a fetch
+either name can show the other's commit. Only a full commit id is safe there.
+`HEAD~1` on a pull request is a commit the pull request chose; it is for local
+use. A process sees its own directory with every symlink resolved, so the CLI
+knows of one only from `PWD`: a CI step that is started inside a linked directory
+is not noticed. Start it at the root of the checkout. When a workflow checks out
+a fork, the comparison that notices newer rules looks at the fork's branch: the
+run still uses the base commit of the event, but a rule added to the base branch
+after it is not noticed. The default checkout does not have this limit.
+
+## The repository is the one a `.git` entry names
+
+**The rule:** git also accepts a directory that holds `HEAD`, `objects` and
+`refs`, or `HEAD` and a `commondir` file, as a repository, and those can be
+ordinary committed files with a `config` beside them. No mode uses one. Before
+the first git call in a directory, every directory up to the nearest `.git` is
+checked, and one that holds `HEAD` with `refs` or `commondir` is exit 2 with its
+path. Every git call also carries
+`safe.bareRepository=explicit`, which git reads from 2.38. A repository named by
+`GIT_DIR` (a hook's) is used as before.
+
+**Enforced by:** `refuseCommittedRepository` in
+`packages/core/src/utils/committed-repository.ts`;
+`committed-repository.test.ts`; `trust-base-ref.test.ts` (`every git call after
+the repository is found carries the pins`); `action-run-script.test.ts` (`stops
+when the scan path is a repository made of committed files`).
+
+## A listed path is valid UTF-8 and listed once, or the scan stops
+
+**The rule:** paths are compared as text, so every git listing and directory
+walk is read as bytes and decoded only when it is valid UTF-8. A path that is
+not, a path listed twice (per stage, for a conflicted index), and a record
+that is not in the listing's format each make the run exit 2. No parser skips
+a record or stops at one. The message prints the path with every byte outside
+printable ASCII escaped.
+
+**Enforced by:** `packages/core/src/utils/git-paths.ts`; `parseTreeListing`
+and `parseRawDiff` in `packages/core/src/trust-base.ts`; `parseStagedRaw` in
+`packages/core/src/utils/git-utils.ts`; `collectGitPaths` in
+`packages/core/src/utils/file-utils.ts`; `git-paths.test.ts`;
+`path-bytes.test.ts`.
+
+**Known limits.** An ignore rule cannot exclude such a path: it stops the run
+before ignore rules are read.

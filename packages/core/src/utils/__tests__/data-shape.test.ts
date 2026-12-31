@@ -3,6 +3,7 @@ import {
   GROUP_MIN,
   HEAD_CHARS,
   LONG_LINE,
+  LineFields,
   MEDIA_TYPE_ROWS,
   MIN_RUN,
   RunIndex,
@@ -293,6 +294,26 @@ describe('groupSlot', () => {
     expect(groupSlot(shape, text, { offset, matchLength: 9, line })).toEqual({ basis: 'column', delimiter: ',', column: 2 });
     // Spanning a delimiter: no slot.
     expect(groupSlot(shape, text, { offset: offset - 2, matchLength: 9, line })).toBeUndefined();
+  });
+
+  it('gives the same slots with one LineFields for the copy as with a fresh one per match', () => {
+    // Quoted fields that hold the delimiter, empty fields, and a CRLF line.
+    const text = `${table(24, i => [`k${i}`, `"p,${i} ""q"", r"`, '', `tok${i} tok${i}`])}k24,b,,tok24\r\n`;
+    const shape = dataShape(text);
+    expect(shape.delimited).toMatchObject({ delimiter: ',', fields: 4 });
+    const shared = new LineFields();
+    let line = 1;
+    const columns = new Set<number | undefined>();
+    for (let offset = 0; offset < text.length; offset++) {
+      for (const matchLength of [1, 3]) {
+        const m = { offset, matchLength, line };
+        const slot = groupSlot(shape, text, m, shared);
+        expect(slot).toEqual(groupSlot(shape, text, m));
+        columns.add(slot?.basis === 'column' ? slot.column : undefined);
+      }
+      if (text[offset] === '\n') line++;
+    }
+    expect([...columns].sort()).toEqual([0, 1, 3, undefined]);
   });
 
   it('names long-line for a match on a long line', () => {

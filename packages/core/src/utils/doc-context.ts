@@ -1,6 +1,7 @@
 import path from 'path';
 import { isRedactedTemplateValue } from './placeholder';
 import { splitPathParts } from './path-parts';
+import { isInsideSortedRanges, type OffsetRange } from './offset-ranges';
 
 /** Directory segments that indicate static documentation / marketing sites. */
 const DOC_SITE_SEGMENTS = new Set(['docs', 'doc', 'website']);
@@ -52,11 +53,16 @@ export function isAlgoliaSearchOnlyKey(value: string): boolean {
 }
 
 /**
- * Return `true` when `byteOffset` falls inside a Python triple-quoted string
- * region (`"""…"""` or `'''…'''`, optional `r` prefix). Used to skip generic
- * assignment patterns inside module docstring examples (e.g. Ansible `EXAMPLES`).
+ * Every Python triple-quoted string region (`"""..."""` or `'''...'''`, optional
+ * `r` prefix) in `content`, without its quotes, in ascending order, from one
+ * forward pass. The regions do not overlap. An opening quote that is never
+ * closed opens no region and ends the pass.
+ *
+ * The scanner asks about every generic match in a `.py` file, so it takes the
+ * regions once per file and looks each match up in them.
  */
-export function isInsidePythonTripleQuoted(content: string, byteOffset: number): boolean {
+export function pythonTripleQuotedRegions(content: string): OffsetRange[] {
+  const regions: OffsetRange[] = [];
   const len = content.length;
   let i = 0;
   while (i < len - 2) {
@@ -73,19 +79,39 @@ export function isInsidePythonTripleQuoted(content: string, byteOffset: number):
     if (quote) {
       const start = i + 3;
       const close = content.indexOf(quote, start);
-      if (close === -1) return false;
-      if (byteOffset >= start && byteOffset < close) return true;
+      if (close === -1) return regions;
+      regions.push({ start, end: close });
       i = close + 3;
       continue;
     }
     i++;
   }
-  return false;
+  return regions;
+}
+
+/**
+ * Return `true` when `byteOffset` falls inside a Python triple-quoted string
+ * region. Used to skip generic assignment patterns inside module docstring
+ * examples (e.g. Ansible `EXAMPLES`). Reads the whole of `content` on every
+ * call: for more than one offset, see {@link pythonTripleQuotedRegions}.
+ */
+export function isInsidePythonTripleQuoted(content: string, byteOffset: number): boolean {
+  return isInsideSortedRanges(pythonTripleQuotedRegions(content), byteOffset);
+}
+
+/** Whether a line names Algolia or an application id, as the config line of a public search key does. */
+export function lineNamesSearchConfig(lineContent: string): boolean {
+  const line = lineContent.toLowerCase();
+  return line.includes('algolia') || line.includes('appid');
 }
 
 /**
  * Suppress low-precision generic pattern matches that are expected in public
  * documentation (Algolia search keys, tutorial placeholders, etc.).
+ *
+ * `namesSearchConfig` answers {@link lineNamesSearchConfig} for `lineContent`.
+ * That reads the whole line, and one line can hold every match in a file, so
+ * the scanner passes a version that remembers the answer for the line.
  */
 export function shouldSuppressDocContextMatch(
   patternId: string,
@@ -93,15 +119,15 @@ export function shouldSuppressDocContextMatch(
   rawValue: string,
   fullMatch: string,
   lineContent: string,
+  namesSearchConfig: (lineContent: string) => boolean = lineNamesSearchConfig,
 ): boolean {
   if (!isDocumentationPath(filePath)) return false;
 
   if (isRedactedTemplateValue(rawValue)) return true;
 
   if (patternId === 'api-key-generic') {
-    const line = lineContent.toLowerCase();
     if (isAlgoliaSearchOnlyKey(rawValue)) return true;
-    if (line.includes('algolia') || line.includes('appid')) return true;
+    if (namesSearchConfig(lineContent)) return true;
     if (/YOUR[_-]?API[_-]?KEY/i.test(fullMatch)) return true;
     if (/insert[_-]?your/i.test(rawValue)) return true;
     if (isYourUnderscoreKeyPlaceholder(rawValue)) return true;

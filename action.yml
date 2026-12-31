@@ -9,11 +9,13 @@ inputs:
   version:
     description: |
       The exact version of `@vaultcompass/vault-guard` to install, such as
-      `1.15.5`. Validated against
+      `1.16.0`. Validated against
       `^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`, and the default is
       the SCANNER version this action tag shipped with, which is not always the
       same number as the tag: an action-only release moves the tag and leaves
       the scanner where it is.
+
+      A value below `1.16.0` is refused on every event.
 
       No leading zeros, which is what that pattern buys over three plain
       `[0-9]+` groups. `01.7.0` and `1.7.00` are not semver, so npm does not
@@ -40,7 +42,7 @@ inputs:
       request is not the place to widen a pattern for the convenience of
       testing one.
     required: false
-    default: 1.15.5
+    default: 1.16.0
   path:
     description: |
       Path to scan, relative to the workspace root. Must be 1..256 characters
@@ -80,11 +82,20 @@ inputs:
       gets scanned, so a pull request cannot turn the scanner off in the same
       commit that carries the secret.
 
-      `auto` (the default) passes `--trust-base origin/$GITHUB_BASE_REF` when
+      `auto` (the default) passes the base commit as a full commit id when
       `GITHUB_BASE_REF` is set, which is exactly the pull-request events, and
-      passes nothing otherwise. Any other value is used as the ref verbatim and
+      passes nothing otherwise. The commit is the one GitHub merged the pull
+      request onto when that merge is checked out, and the event's base commit
+      in every other case. If the config or the baseline has changed on the
+      base branch since that commit, the step exits 2 and asks for the branch
+      to be updated. A checkout that does not contain the pull
+      request is exit 2 too.
+      Any other value is used as the ref verbatim and
       must be 1..200 chars of `[A-Za-z0-9._/@^~-]`, and must not begin with
-      `-`, so it cannot be read as an option by git.
+      `-`, so it cannot be read as an option by git. Give a full ref name
+      (`refs/remotes/origin/main`) or a full commit id. A bare tag name, a
+      shortened commit id and a short name that matches more than one ref are
+      refused.
 
       There is deliberately NO value that turns pull-request mode off. On a
       same-repo `pull_request` event GitHub runs the workflow file from the pull
@@ -187,23 +198,33 @@ runs:
 
         # SHAPE IS NOT CAPABILITY. The check above proves the input names a
         # version; it says nothing about whether that version understands the
-        # arguments this tag is going to hand it.
+        # arguments this tag is going to hand it, or makes the checks this tag
+        # relies on.
         #
         # The whole reason the `version` input exists is to let a consumer pin a
         # scanner OTHER than the one this tag shipped with, so version skew is a
-        # SUPPORTED configuration rather than a misuse. The run step passes
-        # `--trust-base` on every pull-request run, and that flag arrived in
-        # scanner 1.7.0. Handed to anything older, Commander answers `error:
-        # unknown option '--trust-base'` and exits 1 -- the same code the scanner
-        # uses for findings -- so a stale pin was reported to the repository as
-        # secrets nobody found, from a scan that never started.
+        # SUPPORTED configuration rather than a misuse. The floor was first set
+        # by a flag. The run step passes `--trust-base` on every pull-request
+        # run, and that flag arrived in scanner 1.7.0. Handed to anything older,
+        # Commander answers `error: unknown option '--trust-base'` and exits 1
+        # -- the same code the scanner uses for findings -- so a stale pin was
+        # reported to the repository as secrets nobody found, from a scan that
+        # never started.
         #
-        # This floor is therefore a property of THE FLAGS THIS TAG PASSES, not of
-        # the tag number: raise it in the same commit that starts passing a newer
-        # flag, and name that flag in the message so the reader is not sent to
-        # the changelog to work out which two numbers disagree.
+        # It is 1.16.0 now, for a second kind of reason. A scanner from 1.7.0
+        # to 1.15.5 takes every argument this tag passes and runs to the end,
+        # but without the checks 1.16.0 added: how `--trust-base` reads the
+        # base commit, and how a baseline entry is matched. This tag is written
+        # for a scanner that makes them, so an older one is refused on every
+        # event, not only on pull requests.
+        #
+        # This floor is therefore a property of WHAT THIS TAG PASSES AND RELIES
+        # ON, not of the tag number: raise it in the same commit that starts
+        # passing a newer flag or starts relying on a newer check, and say which
+        # in the message so the reader is not sent to the changelog to work out
+        # which two numbers disagree.
         VG_MIN_MAJOR=1
-        VG_MIN_MINOR=7
+        VG_MIN_MINOR=16
         VG_MIN_PATCH=0
         VG_MIN_SCANNER="${VG_MIN_MAJOR}.${VG_MIN_MINOR}.${VG_MIN_PATCH}"
 
@@ -239,7 +260,7 @@ runs:
 
         if (( VG_TOO_OLD == 1 )); then
           printf '::error::vault-guard: this action tag needs scanner %s or newer, and the `version` input asks for %s.\n' "${VG_MIN_SCANNER}" "${VG_VERSION}"
-          printf '::error::The scan passes --trust-base on pull-request runs, and on every run when `trust-base` names an explicit ref. That flag arrived in scanner %s. An older scanner refuses it as an unknown option and exits 1, which is also its findings code, so the run would be reported as secrets found by a scan that never ran.\n' "${VG_MIN_SCANNER}"
+          printf '::error::This action tag relies on checks that arrived in scanner %s, in how --trust-base reads the base commit and in how a baseline entry is matched. An older scanner runs without them, so it is refused on every event, whatever started the run.\n' "${VG_MIN_SCANNER}"
           printf '::error::REMOVE the `version` input to take the scanner this action tag shipped with, which is the pin you want, or raise it to %s or newer. A `version` input that Dependabot does not move is a second pin in a place no automation looks.\n' "${VG_MIN_SCANNER}"
           exit 1
         fi
@@ -250,10 +271,13 @@ runs:
         # THE HOLE. On a same-repo `pull_request` event GitHub runs the workflow
         # file from the HEAD, so the `version:` input is written by the pull
         # request being judged. The floor above admits anything at or above
-        # 1.7.0, which shuts this by coincidence rather than by design: exactly
-        # one published version satisfies it today. The day a 1.8.0 scanner
-        # ships with new rules, a pull request pins 1.7.0, clears that floor,
-        # and is judged by the older rule set it chose for itself.
+        # its own number, and that number moves only when this tag needs
+        # something newer from the scanner. While the two are equal, as at
+        # 1.7.0 and again at 1.16.0, the floor shuts this by coincidence rather
+        # than by design. Once the tag ships a scanner ahead of the floor (it
+        # shipped 1.8.0 through 1.15.5 over a floor of 1.7.0), a pull request
+        # pins the older version, clears that floor, and is judged by the
+        # older rule set it chose for itself.
         #
         # This is the same class of hole as `trust-base: off`, refused by name a
         # few lines below for exactly this reason. The difference is what a
@@ -269,10 +293,12 @@ runs:
         # event where the workflow file is written by the side under judgment,
         # is refused.
         #
-        # A SEPARATE CONSTANT FROM VG_MIN_*, and they are different numbers
-        # (the floor is older than the tag scanner). They mean different things. VG_MIN_* is FLAG COMPATIBILITY: the oldest
-        # scanner that understands the arguments this tag passes, raised in the
-        # commit that starts passing a newer flag. VG_TAG_SCANNER is THE TESTED
+        # A SEPARATE CONSTANT FROM VG_MIN_*. They are the same number at
+        # 1.16.0, as they were at 1.7.0, and they come apart again with the
+        # next release that moves the tag scanner and leaves the floor. They
+        # mean different things. VG_MIN_* is COMPATIBILITY: the oldest scanner
+        # this tag can be run with, raised in the commit that starts passing a
+        # newer flag or relying on a newer check. VG_TAG_SCANNER is THE TESTED
         # SCANNER THIS TAG SHIPS, which moves with the published packages. One
         # constant serving both is how raising one silently raises the other.
         #
@@ -295,8 +321,8 @@ runs:
         # file to end in a 40-character sha, and it cannot tell prose from a
         # step.)
         VG_TAG_SCANNER_MAJOR=1
-        VG_TAG_SCANNER_MINOR=15
-        VG_TAG_SCANNER_PATCH=5
+        VG_TAG_SCANNER_MINOR=16
+        VG_TAG_SCANNER_PATCH=0
         VG_TAG_SCANNER="${VG_TAG_SCANNER_MAJOR}.${VG_TAG_SCANNER_MINOR}.${VG_TAG_SCANNER_PATCH}"
 
         # GITHUB_BASE_REF being non-empty IS the pull-request test, and it is the
@@ -448,10 +474,13 @@ runs:
         normalise_path() {
           local value="$1"
           local previous=""
+          # From a variable: bash 3.2 keeps the backslash of a quoted \/ in the
+          # replacement.
+          local slash=/
           while [[ "${value}" != "${previous}" ]]; do
             previous="${value}"
-            value="${value//\/\//\/}"
-            value="${value//\/.\//\/}"
+            value="${value//\/\//$slash}"
+            value="${value//\/.\//$slash}"
             value="${value#./}"
             value="${value%/}"
           done
@@ -733,6 +762,12 @@ runs:
         VG_FORMAT: ${{ inputs.format }}
         VG_SARIF_OUTPUT: ${{ inputs.sarif-output }}
         VG_TRUST_BASE: ${{ inputs.trust-base }}
+        # From the event GitHub sent, not from the checkout.
+        GITHUB_BASE_REF: ${{ github.base_ref }}
+        VG_EVENT_NAME: ${{ github.event_name }}
+        VG_EVENT_SHA: ${{ github.sha }}
+        VG_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        VG_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
 
@@ -781,6 +816,41 @@ runs:
           exit 1
         fi
 
+        could_not_run() {
+          printf '::error::vault-guard could not run (exit 2): %s Nothing was scanned.\n' "$1"
+          echo "results_file=" >> "${GITHUB_OUTPUT}"
+          echo "exit_code=2" >> "${GITHUB_OUTPUT}"
+          exit 2
+        }
+
+        # The rules come from the scan path's own directory and the ones above
+        # it, so in pull-request mode the change may not decide where that path
+        # leads: no symlink on the way to it, and no submodule. Only inside a
+        # repository, because nothing outside one is part of a change:
+        # actions/checkout with `path: src` puts a .git there and is fine.
+        if [[ "${VG_TRUST_BASE}" != "auto" || -n "${GITHUB_BASE_REF:-}" ]]; then
+          STEP="${ROOT_REAL}"
+          IN_REPO=0
+          if [[ -e "${STEP}/.git" ]]; then IN_REPO=1; fi
+          IFS=/ read -r -a PARTS <<< "${VG_PATH}"
+          for PART in "${PARTS[@]}"; do
+            if [[ -z "${PART}" || "${PART}" == "." ]]; then continue; fi
+            STEP="${STEP}/${PART}"
+            if (( IN_REPO )) && [[ -L "${STEP}" ]]; then
+              could_not_run 'the path input goes through a symlink in the checkout, and a pull request can change where it leads. Name the directory it points to.'
+            fi
+            if [[ -e "${STEP}/.git" || -L "${STEP}/.git" ]]; then
+              # On a pull request the check below decides instead: the
+              # repository scanned has to contain the pull request's own
+              # commit. A second checkout of it does, and a submodule cannot.
+              if (( IN_REPO )) && [[ -z "${VG_PR_HEAD_SHA:-}" ]]; then
+                could_not_run 'the path input leads into a submodule or another repository inside the checkout, and a change can decide which one. Scan it in its own checkout.'
+              fi
+              IN_REPO=1
+            fi
+          done
+        fi
+
         # A symlink is not covered by the `..` and leading-slash rules, which
         # constrain the STRING. The head controls the default filename and
         # every directory on the way to it, so it can commit a symlink anywhere
@@ -819,7 +889,7 @@ runs:
         # trust base is resolved from there, and every path it renders,
         # serialises into SARIF and fingerprints into the baseline is relative
         # to it. Left in the runner temp it would look for the repository in a
-        # directory that is not one, fail to resolve `origin/<base>`, and exit 2
+        # directory that is not one, fail to resolve the base ref, and exit 2
         # on EVERY pull-request run -- with a message telling the caller to
         # fetch the base branch with `fetch-depth: 0`, which they already did.
         # A permanently red required check explained by advice that cannot fix
@@ -841,9 +911,110 @@ runs:
         # events, which are the ones where the tree being scanned belongs to
         # the author rather than to the repository.
         TRUST_ARGS=()
+        # On every pull request, an explicit trust base included, and on the
+        # events that carry one with no base ref, such as a review.
+        if [[ -n "${GITHUB_BASE_REF:-}" || -n "${VG_PR_HEAD_SHA:-}" ]]; then
+          base_git() {
+            GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/vault-guard-no-grafts \
+              git -c safe.bareRepository=explicit -c core.useReplaceRefs=false -c core.commitGraph=false -c diff.relative=false "$@"
+          }
+          # Git takes a directory holding HEAD, objects and refs, or HEAD and
+          # a commondir file, for a repository, and a pull request can commit
+          # those. The setting above stops that from git 2.38; this does on
+          # any version.
+          LOOK="$(pwd -P)"
+          while [[ ! -e "${LOOK}/.git" ]]; do
+            if [[ -e "${LOOK}/HEAD" || -L "${LOOK}/HEAD" ]] &&
+              [[ -e "${LOOK}/refs" || -L "${LOOK}/refs" || -e "${LOOK}/commondir" || -L "${LOOK}/commondir" || -n "${GIT_COMMON_DIR:-}" ]]; then
+              could_not_run 'a directory on the scan path holds HEAD and refs (or commondir), so git can read it as a repository of its own. Remove those files, or scan from the root of the checkout.'
+            fi
+            if [[ "${LOOK}" == "/" ]]; then break; fi
+            LOOK="$(dirname "${LOOK}")"
+          done
+          if [[ ! "${VG_PR_HEAD_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            could_not_run 'the event names a base branch and no head commit, so whether the pull request is checked out is not known.'
+          fi
+          # The pull request has to be what is checked out. On
+          # pull_request_target the default checkout is the base branch, and
+          # a scan of that says nothing about the change. A parent is read
+          # from the commit itself, so a shallow clone answers too.
+          if ! HEAD_ID="$(base_git rev-parse --verify --quiet 'HEAD^{commit}')" ||
+            ! HEAD_TEXT="$(base_git cat-file commit "${HEAD_ID}")"; then
+            could_not_run 'git could not read the checked-out commit.'
+          fi
+          PARENTS=()
+          while IFS= read -r LINE; do
+            if [[ -z "${LINE}" ]]; then break; fi
+            if [[ "${LINE}" == "parent "* ]]; then PARENTS+=("${LINE#parent }"); fi
+          done <<< "${HEAD_TEXT}"
+          HAS_HEAD=0
+          for ID in "${HEAD_ID}" ${PARENTS[@]+"${PARENTS[@]}"}; do
+            if [[ "${ID}" == "${VG_PR_HEAD_SHA}" ]]; then HAS_HEAD=1; fi
+          done
+          if (( HAS_HEAD == 0 )) && ! base_git merge-base --is-ancestor "${VG_PR_HEAD_SHA}" "${HEAD_ID}" 2>/dev/null; then
+            could_not_run "the checked-out commit does not contain this pull request (its head is ${VG_PR_HEAD_SHA}). Check out the pull request's merge or head commit, with fetch-depth: 0. The path input has to name a directory in that checkout, and not one in a submodule."
+          fi
+        fi
         if [[ "${VG_TRUST_BASE}" == "auto" ]]; then
           if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
-            TRUST_ARGS=(--trust-base "origin/${GITHUB_BASE_REF}")
+            # A commit id, never a name: a name is looked up in the checkout,
+            # and an id is the same commit wherever it is read.
+            if [[ ! "${VG_PR_BASE_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+              could_not_run 'the event names a base branch and no base commit. Pass the base in the trust-base input.'
+            fi
+            # The ref itself, never a lookup of its name. A ref can only stop
+            # the run here, never choose what it reads: when the workflow
+            # checks out a fork, origin is the fork and this branch its own.
+            BASE_REF_NAME="refs/remotes/origin/${GITHUB_BASE_REF}"
+            if ! BASE_REFS="$(base_git for-each-ref --format='%(objectname) %(refname)' "${BASE_REF_NAME}")"; then
+              could_not_run 'git could not list the refs of the checkout.'
+            fi
+            TIP=""
+            while read -r TIP_ID TIP_NAME; do
+              if [[ "${TIP_NAME}" == "${BASE_REF_NAME}" ]]; then TIP="${TIP_ID}"; fi
+            done <<< "${BASE_REFS}"
+            if [[ -z "${TIP}" ]]; then
+              could_not_run "the base branch ${GITHUB_BASE_REF} is not in the checkout. Set fetch-depth: 0 on actions/checkout."
+            fi
+            BASE_COMMIT="${VG_PR_BASE_SHA}"
+            BASE_FROM='the base commit in the pull request event'
+            # The commit GitHub merged this pull request onto, when its merge
+            # is what is checked out. Only then: a head commit can be a merge
+            # too, and its parents are the author's choice.
+            if [[ "${VG_EVENT_NAME}" == "pull_request" && "${HEAD_ID}" == "${VG_EVENT_SHA}" ]] &&
+              (( ${#PARENTS[@]} == 2 )) && [[ "${PARENTS[1]}" == "${VG_PR_HEAD_SHA}" ]]; then
+              BASE_COMMIT="${PARENTS[0]}"
+              BASE_FROM='the commit GitHub merged this pull request onto'
+            fi
+            if ! base_git cat-file -e "${BASE_COMMIT}^{commit}" 2>/dev/null; then
+              could_not_run "the base commit ${BASE_COMMIT} is not in the checkout. Set fetch-depth: 0 on actions/checkout."
+            fi
+            # The base branch may have moved on since that commit. When its
+            # rules did too, a run by the older ones is not the answer the
+            # branch now wants. The rules are the config and the baseline in
+            # the scan path's directory and the ones above it.
+            if [[ "${BASE_COMMIT}" != "${TIP}" ]]; then
+              if ! AT="$(base_git rev-parse --show-prefix)"; then
+                could_not_run 'git could not say where the scan path is in the checkout.'
+              fi
+              AT="${AT%/}"
+              RULE_FILES=()
+              while :; do
+                for NAME in .vault-guard.json .vault-guard.local.json .vault-guard.baseline.json; do
+                  RULE_FILES+=(":(top,literal,icase)${AT:+${AT}/}${NAME}")
+                done
+                if [[ -z "${AT}" ]]; then break; fi
+                if [[ "${AT}" == */* ]]; then AT="${AT%/*}"; else AT=""; fi
+              done
+              if ! RULES="$(base_git diff-tree -r --no-renames --name-only "${BASE_COMMIT}" "${TIP}" -- "${RULE_FILES[@]}")"; then
+                could_not_run 'git could not compare the base commit with the base branch.'
+              fi
+              if [[ -n "${RULES}" ]]; then
+                could_not_run "the vault-guard config or baseline on ${GITHUB_BASE_REF} has changed since this pull request was last merged with it. Update this branch from ${GITHUB_BASE_REF} and push."
+              fi
+            fi
+            printf 'vault-guard: base branch %s, read at commit %s (%s)\n' "${GITHUB_BASE_REF}" "${BASE_COMMIT}" "${BASE_FROM}"
+            TRUST_ARGS=(--trust-base "${BASE_COMMIT}")
           fi
         else
           TRUST_ARGS=(--trust-base "${VG_TRUST_BASE}")

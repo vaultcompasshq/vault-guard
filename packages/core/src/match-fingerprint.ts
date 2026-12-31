@@ -3,7 +3,15 @@ import path from 'path';
 import { createHash } from 'crypto';
 import type { SecretMatch } from './types';
 import { climbsOut } from './utils/dot-dot';
-import { MATCH_VALUE, ContentKeyRun, contentFingerprintV3, legacyContentFingerprintV2, type ContentKeyInput } from './value-digest';
+import {
+  MATCH_LINE,
+  MATCH_VALUE,
+  ContentKeyRun,
+  contentFingerprintV3,
+  legacyContentFingerprintV2,
+  lineDigestV1,
+  type ContentKeyInput,
+} from './value-digest';
 
 function relativeFingerprintKey(file: string, cwd: string | null): string {
   if (cwd === null) return file.split(path.sep).join('/');
@@ -107,6 +115,41 @@ export function contentFingerprintAtPath(relPath: string, m: SecretMatch, run?: 
 }
 
 /**
+ * The line digest (`vg-ld-v1`) of a value-bearing match: a slow digest of the
+ * whole line (or lines) the match touches, keyed on the same path and rule as
+ * its content fingerprint. A baseline entry carries it as `line_digest` and
+ * matches only while it is unchanged, so an entry stops matching when
+ * anything on the line changes, including text the rule's pattern did not
+ * reach.
+ *
+ * Undefined for a header-only match, for a match that carries no
+ * {@link MATCH_LINE} (one not built by the scanner), and past `run`'s
+ * derivation cap. In each case no line-bound entry can match it, which is
+ * the reported side.
+ */
+export function lineDigestForMatch(
+  root: string,
+  fileAbs: string,
+  m: SecretMatch,
+  run?: ContentKeyRun,
+): string | undefined {
+  if (m.valueDigest === undefined) return undefined;
+  const line = m[MATCH_LINE];
+  if (line === undefined) return undefined;
+  const relPath = contentRelPath(fileAbs, root);
+  return run ? run.lineDigest(relPath, m.type, line.reveal()) : lineDigestV1(relPath, m.type, line.reveal());
+}
+
+/**
+ * Whether the match is a complete token on its line (see `MatchLine`): the
+ * one case in which a baseline entry without a line digest still applies.
+ * False for a match that carries no {@link MATCH_LINE}.
+ */
+export function isWholeTokenMatch(m: SecretMatch): boolean {
+  return m[MATCH_LINE]?.wholeToken === true;
+}
+
+/**
  * The content key from its three parts: the path relative to the content
  * root, the rule id and the RAW matched text (not a digest of it). Exposed
  * for the baseline writer and tests.
@@ -144,8 +187,8 @@ export async function primeContentFingerprints(
 
 /**
  * The `vg-fp-v2` key an older release would have written for this match, for
- * the baseline reader's compatibility path only (throughout 1.15.x, dropped
- * no earlier than 1.16.0). Computed in-process
+ * the baseline reader's compatibility path only (throughout 1.16.x, dropped
+ * no earlier than 1.17.0). Computed in-process
  * and never written out. Undefined for a header-only match.
  */
 export function legacyContentFingerprintForMatch(

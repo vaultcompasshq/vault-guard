@@ -1,9 +1,12 @@
-import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { GitError } from '../errors';
+import { refuseCommittedRepository } from './committed-repository';
+import { NO_BARE_DISCOVERY } from './git-env';
+import { execGitSync } from './git-exec';
 import { decodeTextBuffer } from './text-decode';
 import { FileTooLargeError, MAX_SCAN_FILE_BYTES } from './scan-file';
+import { PathListingError, decodeListing, escapePathText } from './git-paths';
 
 /**
  * Repository config that must never be allowed to decide what vault-guard
@@ -26,7 +29,7 @@ import { FileTooLargeError, MAX_SCAN_FILE_BYTES } from './scan-file';
  * These are `-c key=value` arguments in the argv array, not a `git config`
  * write: nothing on the user's disk is modified.
  */
-const FORCED_GIT_CONFIG = ['-c', 'diff.relative=false', '-c', 'core.quotePath=false'];
+const FORCED_GIT_CONFIG = ['-c', 'diff.relative=false', '-c', 'core.quotePath=false', ...NO_BARE_DISCOVERY];
 
 /**
  * Resolve symlinks in a directory path, falling back to the input when it
@@ -75,10 +78,11 @@ export function getGitWorkTreeRoot(cwd: string = process.cwd(), env?: NodeJS.Pro
   const key = `${env === undefined ? 'inherited' : 'given'}\0${cwd}`;
   const cached = worktreeRootCache.get(key);
   if (cached !== undefined) return cached;
+  refuseCommittedRepository(cwd, env);
   const args = [...FORCED_GIT_CONFIG, 'rev-parse', '--show-toplevel'];
   let out: string;
   try {
-    out = execFileSync('git', args, {
+    out = execGitSync(args, {
       cwd,
       ...(env !== undefined ? { env } : {}),
       encoding: 'utf-8',
@@ -154,23 +158,31 @@ export interface StagedEntry {
  */
 export function parseStagedRaw(out: string, root: string): StagedEntry[] {
   const parts = out.split('\0');
+  // Every record ends with a NUL, so what follows the last one is empty.
+  if (parts.pop() !== '') throw new PathListingError('malformed', escapePathText(out.slice(-80)), STAGED_LISTING);
   const entries: StagedEntry[] = [];
+  const seen = new Set<string>();
   for (let i = 0; i < parts.length; ) {
     const meta = parts[i];
-    if (!meta || !meta.startsWith(':')) {
-      i++;
-      continue;
-    }
-    const fields = meta.slice(1).split(' ');
-    const status = fields[4] ?? '';
+    // Every record is accounted for. One that is not a raw-diff header is
+    // could-not-run: skipping it would leave a staged file out of the list
+    // with nothing to say so.
+    const fields = meta.startsWith(':') ? meta.slice(1).split(' ') : [];
+    if (fields.length !== 5) throw new PathListingError('malformed', escapePathText(meta), STAGED_LISTING);
+    const status = fields[4];
     const twoPaths = status.startsWith('R') || status.startsWith('C');
     const rel = twoPaths ? parts[i + 2] : parts[i + 1];
     i += twoPaths ? 3 : 2;
-    if (rel === undefined || rel.length === 0) continue;
-    entries.push({ path: path.resolve(root, rel), mode: fields[1], oid: fields[3] });
+    if (rel === undefined || rel.length === 0) throw new PathListingError('malformed', escapePathText(meta), STAGED_LISTING);
+    const abs = path.resolve(root, rel);
+    if (seen.has(abs)) throw new PathListingError('duplicate', escapePathText(rel), STAGED_LISTING);
+    seen.add(abs);
+    entries.push({ path: abs, mode: fields[1], oid: fields[3] });
   }
   return entries;
 }
+
+const STAGED_LISTING = 'the staged files';
 
 /**
  * Return absolute paths of files staged for commit (cached index vs HEAD).
@@ -205,11 +217,11 @@ export function getGitStagedFilePaths(cwd: string = process.cwd()): string[] {
 export function getGitStagedEntries(cwd: string = process.cwd()): StagedEntry[] {
   const root = getGitWorkTreeRoot(cwd);
   const args = [...STAGED_DIFF_ARGV];
-  let out: string;
+  let out: Buffer;
   try {
-    out = execFileSync('git', args, {
+    // Bytes, decoded below only once known to be valid UTF-8.
+    out = execGitSync(args, {
       cwd: root,
-      encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 512 * 1024 * 1024,
     });
@@ -224,8 +236,9 @@ export function getGitStagedEntries(cwd: string = process.cwd()): StagedEntry[] 
   // `-z` gives NUL-separated, unquoted, verbatim paths, so entries are used
   // exactly as git produced them. Trimming here would corrupt the legal (if
   // unusual) filename with leading or trailing whitespace into a path that
-  // does not exist.
-  return parseStagedRaw(out, root);
+  // does not exist. A path that is not valid UTF-8 stops the run here
+  // (utils/git-paths.ts): decoded, it could be another staged file's name.
+  return parseStagedRaw(decodeListing(out, STAGED_LISTING), root);
 }
 
 /**
@@ -304,7 +317,7 @@ export function readGitIndexBytes(cwd: string, filePath: string): Buffer {
   const lsArgs = [...FORCED_GIT_CONFIG, 'ls-files', '-s', '-z', '--', rootRelative];
   let lsOut: string;
   try {
-    lsOut = execFileSync('git', lsArgs, {
+    lsOut = execGitSync(lsArgs, {
       cwd: root,
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -329,7 +342,7 @@ export function readGitIndexBytes(cwd: string, filePath: string): Buffer {
 
   const catArgs = [...FORCED_GIT_CONFIG, 'cat-file', 'blob', blobId];
   try {
-    return execFileSync('git', catArgs, {
+    return execGitSync(catArgs, {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
       // The raw blob size, the same limit directory mode applies to bytes on
@@ -359,7 +372,7 @@ export function readGitIndexBytes(cwd: string, filePath: string): Buffer {
  */
 function stagedBlobSize(root: string, blobId: string): number {
   try {
-    const out = execFileSync('git', [...FORCED_GIT_CONFIG, 'cat-file', '-s', blobId], {
+    const out = execGitSync([...FORCED_GIT_CONFIG, 'cat-file', '-s', blobId], {
       cwd: root,
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -374,7 +387,7 @@ function stagedBlobSize(root: string, blobId: string): number {
 /** True when `cwd` is inside a work tree with a `.git` directory or file. */
 export function isInsideGitWorkTree(cwd: string = process.cwd()): boolean {
   try {
-    execFileSync('git', [...FORCED_GIT_CONFIG, 'rev-parse', '--is-inside-work-tree'], {
+    execGitSync([...FORCED_GIT_CONFIG, 'rev-parse', '--is-inside-work-tree'], {
       cwd,
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],

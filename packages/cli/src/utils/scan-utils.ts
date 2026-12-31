@@ -1,6 +1,5 @@
 import path from 'path';
 import fs from 'fs';
-import { execFileSync } from 'child_process';
 import {
   SecretScanner,
   getFilesToScan,
@@ -24,7 +23,10 @@ import {
   findGitEntryRoot,
   fileSetGitEnv,
   climbsOut,
+  NO_BARE_DISCOVERY,
   cleanGitEnv,
+  refuseCommittedRepository,
+  execGitSync,
   binaryCandidate,
   confirmsBinary,
   SNIFF_BYTES,
@@ -168,7 +170,8 @@ export function resolveContextRoot(target: string, cwd = process.cwd()): string 
     // A clean git environment (design 2026-10-12, 2.7): a hook's GIT_DIR or
     // GIT_WORK_TREE must not move the root context is judged against. A
     // `--staged` run passes its own pathRoot and never reaches this.
-    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+    refuseCommittedRepository(dir, cleanGitEnv());
+    const top = execGitSync([...NO_BARE_DISCOVERY, 'rev-parse', '--show-toplevel'], {
       cwd: dir,
       env: cleanGitEnv(),
       encoding: 'utf-8',

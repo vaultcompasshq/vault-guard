@@ -41,7 +41,7 @@ describe('binary skips need the name and the bytes to agree', () => {
   async function runMode(mode: Mode, files: Record<string, Buffer | string>, format: 'json' | 'text' = 'json') {
     const d = fresh();
     commitAll(d, 'base');
-    git(d, ['tag', 'base']);
+    git(d, ['branch', 'base']);
     for (const [rel, data] of Object.entries(files)) write(d, rel, data);
     if (mode === 'staged') {
       git(d, ['add', '-A', '-f']);
@@ -354,7 +354,7 @@ describe('binary skips need the name and the bytes to agree', () => {
     it('plain: counted in tracked_files_missing; --trust-base: exit 2 naming it', async () => {
       const d = fresh();
       commitAll(d, 'base');
-      git(d, ['tag', 'base']);
+      git(d, ['branch', 'base']);
       write(d, 'img/logo.png', realPng());
       commitAll(d, 'head');
       fs.rmSync(path.join(d, 'img/logo.png'));

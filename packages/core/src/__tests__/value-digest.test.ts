@@ -27,6 +27,8 @@ import {
   MatchValue,
   legacyContentFingerprintV2,
   processValueDigest,
+  boundLineSha,
+  lineFields,
   valueFields,
 } from '../value-digest';
 
@@ -34,7 +36,7 @@ import {
  * CodeQL js/insufficient-password-hash (alert 20): the published content
  * fingerprint is a memory-hard KDF of the value (vg-fp-v3), the in-process
  * digest is a per-process HMAC, and a v2 baseline entry still matches
- * throughout 1.15.x (dropped no earlier than 1.16.0).
+ * throughout 1.16.x (dropped no earlier than 1.17.0).
  */
 
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -124,7 +126,7 @@ describe('in-process value digest (per-process HMAC)', () => {
   });
 });
 
-describe('a v2 baseline entry still matches, throughout 1.15.x', () => {
+describe('a v2 baseline entry still matches, throughout 1.16.x', () => {
   const root = path.resolve('/repo');
   const file = path.join(root, 'config', 'db.env');
   const match: SecretMatch = {
@@ -136,6 +138,8 @@ describe('a v2 baseline entry still matches, throughout 1.15.x', () => {
     matchLength: LOW_ENTROPY_VALUE.length,
     severity: 'high',
     ...valueFields(LOW_ENTROPY_VALUE),
+    // As the scanner sets it for a value that is the whole token on its line.
+    ...lineFields(boundLineSha([LOW_ENTROPY_VALUE]), true),
   };
   const results: FileScanResult[] = [{ file, matches: [match] }];
   const ctx = { anchor: root, contentRoot: root, isValueBearing: () => true };
@@ -178,9 +182,9 @@ describe('a v2 baseline entry still matches, throughout 1.15.x', () => {
     expect(BASELINE_OUTDATED_DETAIL).toContain('vault-guard baseline --write');
   });
 
-  it('the notice gives the compatibility window: throughout 1.15.x, dropped no earlier than 1.16.0', () => {
+  it('the notice gives the compatibility window: throughout 1.16.x, dropped no earlier than 1.17.0', () => {
     expect(BASELINE_OUTDATED_DETAIL).toContain(
-      'Entries in that format are honoured throughout 1.15.x and dropped no earlier than 1.16.0.',
+      'Entries in that format are honoured throughout 1.16.x and dropped no earlier than 1.17.0.',
     );
     expect(BASELINE_OUTDATED_DETAIL).not.toMatch(/next minor/i);
   });
@@ -198,6 +202,7 @@ describe('a run bounds its scrypt work and owns its memo', () => {
     matchLength: 40,
     severity: 'high',
     ...valueFields(`row-value-${i}`),
+    ...lineFields(boundLineSha([`row-value-${i}`]), true),
   });
   const results = (n: number): FileScanResult[] => [{ file, matches: Array.from({ length: n }, (_, i) => match(i)) }];
 
@@ -407,8 +412,8 @@ describe('a header-only entry binds the file with a slow digest (vg-fd-v2)', () 
 
 /**
  * Audit 2026-12-08, L2. The cap bounds scrypt work. An entry in an old form
- * is matched with one SHA-256, so the cap does not apply to it: for the one
- * compatibility release it still suppresses a finding the cap refused a
+ * is matched with one SHA-256, so the cap does not apply to it: as long as
+ * the old forms are read it still suppresses a finding the cap refused a
  * slow key. It comes from the same baseline as every other entry (the base
  * ref's under --trust-base), so it gives a head nothing.
  */
@@ -426,6 +431,7 @@ describe('past the cap an entry in an old form still matches', () => {
       matchLength: 40,
       severity: 'high',
       ...valueFields(`row-value-${i}`),
+      ...lineFields(boundLineSha([`row-value-${i}`]), true),
     });
     const rs: FileScanResult[] = [{ file, matches: [match(0), match(1)] }];
     const run = new ContentKeyRun(1);

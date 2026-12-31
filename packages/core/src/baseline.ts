@@ -14,10 +14,12 @@ import {
   fingerprintForMatch,
   contentFingerprintForMatch,
   contentRelPath,
+  isWholeTokenMatch,
   legacyContentFingerprintForMatch,
+  lineDigestForMatch,
   rootPositionalFingerprint,
 } from './match-fingerprint';
-import { ContentKeyRun, legacyFileDigestSha256 } from './value-digest';
+import { ContentKeyRun, legacyFileDigestSha256, MATCH_LINE } from './value-digest';
 
 /** Default baseline filename (same discovery walk as `.vault-guard.json`). */
 export const BASELINE_FILENAME = '.vault-guard.baseline.json';
@@ -29,7 +31,7 @@ export const BASELINE_FILENAME = '.vault-guard.baseline.json';
  * diagnostic.
  */
 export const BASELINE_OUTDATED_DETAIL =
-  'Entries in that format are honoured throughout 1.15.x and dropped no earlier than 1.16.0. ' +
+  'Entries in that format are honoured throughout 1.16.x and dropped no earlier than 1.17.0. ' +
   'Regenerate the file with ' +
   '"vault-guard baseline --write" from the repository root and commit it through review.';
 
@@ -52,8 +54,8 @@ function isBaselineSeverity(v: unknown): v is BaselineSeverity {
  *
  * For a value-bearing rule `fingerprint` is the content fingerprint
  * (`vg-fp-v3`; an entry an older release wrote holds the `vg-fp-v2` form,
- * which the reader still accepts throughout 1.15.x, dropped no earlier than
- * 1.16.0, see
+ * which the reader still accepts throughout 1.16.x, dropped no earlier than
+ * 1.17.0, see
  * {@link applyBaseline}). For a header-only rule it is the positional fingerprint taken
  * relative to the content root, and `file_digest` (`vg-fd-v2`, a scrypt digest
  * of the file's raw bytes; an entry an older release wrote holds their plain
@@ -71,6 +73,14 @@ export interface BaselineEntry {
   file?: string;
   line?: number;
   file_digest?: string;
+  /**
+   * For a value-bearing rule: the `vg-ld-v1` digest of the whole line (or
+   * lines) the finding sat on when it was accepted. The entry matches only
+   * while that is unchanged. An entry without one (written before entries
+   * carried it) matches only a finding that is a complete token on its line,
+   * see {@link applyBaseline}.
+   */
+  line_digest?: string;
 }
 
 export interface LoadBaselineOutcome {
@@ -102,6 +112,33 @@ export const BASELINE_CONTENT_FORMAT = 'vg-fp-v3';
  * plain SHA-256 digests.
  */
 export const BASELINE_FILE_DIGEST_FORMAT = 'vg-fd-v2';
+
+/**
+ * The value of a baseline's top-level `line_digest_format` field when every
+ * entry of a value-bearing rule in it carries a `vg-ld-v1` `line_digest`.
+ * Written by `baseline --write` from the release that introduced it.
+ */
+export const BASELINE_LINE_DIGEST_FORMAT = 'vg-ld-v1';
+
+/**
+ * What a run says when a finding matched a baseline entry that carries no
+ * `line_digest` and the entry was not applied (see {@link applyBaseline}).
+ * Shared by the text line and the `baseline.entry_not_applied` diagnostic.
+ */
+export const BASELINE_UNBOUND_DETAIL =
+  'An entry without a line_digest records the matched text only, and is applied only where that text ' +
+  'is a complete token on its line. These findings are reported. Regenerate the file with ' +
+  '"vault-guard baseline --write" from the repository root and commit it through review.';
+
+/**
+ * What a run says when a baseline file with no `entries` list (written before
+ * 1.10) suppressed a finding. Shared by the text line and the
+ * `baseline.outdated` diagnostic, whose `legacy_format` is then `positional`.
+ */
+export const BASELINE_POSITIONAL_DETAIL =
+  'It matches by file, rule, line, position and length, and never by the value, so another value of the same ' +
+  'length in the same place is accepted too. Review those findings, regenerate the file with ' +
+  '"vault-guard baseline --write" from the repository root and commit it through review.';
 
 /** The parsed form of one baseline document. */
 export interface ParsedBaseline {
@@ -155,6 +192,9 @@ function parseEntries(value: unknown): { entries: BaselineEntry[]; error?: strin
       ...(typeof o.file === 'string' ? { file: o.file } : {}),
       ...(typeof o.line === 'number' ? { line: o.line } : {}),
       ...(typeof o.file_digest === 'string' ? { file_digest: o.file_digest } : {}),
+      // An empty string is not a digest: read as absent, the entry is then
+      // held to the stricter rule for an entry without one.
+      ...(typeof o.line_digest === 'string' && o.line_digest.length > 0 ? { line_digest: o.line_digest } : {}),
     });
   }
   return { entries, warnings };
@@ -351,7 +391,7 @@ export function fileDigest(
  *    higher than the severity the entry recorded, and never when that severity
  *    was missing or unknown.
  *
- * Compatibility, throughout 1.15.x and dropped no earlier than 1.16.0: a
+ * Compatibility, throughout 1.16.x and dropped no earlier than 1.17.0: a
  * value-bearing match that no
  * `vg-fp-v3` entry suppresses is looked up again by the `vg-fp-v2` key an
  * older release would have written for it, computed here in-process and
@@ -374,16 +414,28 @@ export function applyBaseline(
   results: FileScanResult[],
   baseline: { fingerprints: Set<string>; entries?: BaselineEntry[] | null },
   ctx: BaselineMatchContext,
-): { results: FileScanResult[]; suppressed: number; legacySuppressed: number; legacyFileDigestSuppressed: number } {
+): {
+  results: FileScanResult[];
+  suppressed: number;
+  legacySuppressed: number;
+  legacyFileDigestSuppressed: number;
+  /**
+   * Findings whose content key matched an entry that carries no
+   * `line_digest`, where the finding is not a complete token on its line: the
+   * entry was not applied and the finding is in `results`.
+   */
+  unboundNotApplied: number;
+} {
   if (baseline.entries === null || baseline.entries === undefined) {
     return {
       ...filterResultsByBaseline(ctx.anchor, results, baseline.fingerprints),
       legacySuppressed: 0,
       legacyFileDigestSuppressed: 0,
+      unboundNotApplied: 0,
     };
   }
   if (baseline.entries.length === 0) {
-    return { results, suppressed: 0, legacySuppressed: 0, legacyFileDigestSuppressed: 0 };
+    return { results, suppressed: 0, legacySuppressed: 0, legacyFileDigestSuppressed: 0, unboundNotApplied: 0 };
   }
 
   const byKey = new Map<string, Array<{ entry: BaselineEntry; left: number }>>();
@@ -453,6 +505,7 @@ export function applyBaseline(
   let suppressed = 0;
   let legacySuppressed = 0;
   let legacyFileDigestSuppressed = 0;
+  let unboundNotApplied = 0;
   const out: FileScanResult[] = [];
   for (const r of results) {
     const kept: SecretMatch[] = [];
@@ -468,13 +521,45 @@ export function applyBaseline(
         );
       let slot: { entry: BaselineEntry; left: number } | undefined;
       if (valueBearing) {
-        slot = usable(contentFingerprintForMatch(ctx.contentRoot, r.file, m, contentKeys))[0];
+        // The content key finds the candidates; the line decides. The key is
+        // a digest of the matched text, and a rule's match can end before the
+        // value does, so equal keys do not by themselves mean an unchanged
+        // value. Among the entries under the key:
+        //
+        //  - one that carries a line_digest applies only when that digest
+        //    equals the finding's line digest now;
+        //  - one that carries none (written before entries had one) applies
+        //    only when the finding is a complete token on its line, where the
+        //    matched text is all there is. Otherwise it is not applied, the
+        //    finding is reported, and the run says the entry needs rewriting.
+        //
+        // The line digest is derived only when an entry here asks for it.
+        let unbound = false;
+        const pick = (candidates: Array<{ entry: BaselineEntry; left: number }>) => {
+          if (candidates.length === 0) return undefined;
+          // One finding for two copies whose values may differ (mergeCopies):
+          // an entry describes one of them at most.
+          if (m[MATCH_LINE]?.copiesDiffer === true) return undefined;
+          const withLine = candidates.filter(c => c.entry.line_digest !== undefined);
+          if (withLine.length > 0) {
+            const now = lineDigestForMatch(ctx.contentRoot, r.file, m, contentKeys);
+            const hit = now === undefined ? undefined : withLine.find(c => c.entry.line_digest === now);
+            if (hit) return hit;
+          }
+          const without = candidates.find(c => c.entry.line_digest === undefined);
+          if (without === undefined) return undefined;
+          if (isWholeTokenMatch(m)) return without;
+          unbound = true;
+          return undefined;
+        };
+        slot = pick(usable(contentFingerprintForMatch(ctx.contentRoot, r.file, m, contentKeys)));
         if (!slot) {
           // Compatibility with a baseline written before vg-fp-v3 (throughout
-          // 1.15.x, dropped no earlier than 1.16.0).
-          slot = usable(legacyContentFingerprintForMatch(ctx.contentRoot, r.file, m))[0];
+          // 1.16.x, dropped no earlier than 1.17.0), under the same line rule.
+          slot = pick(usable(legacyContentFingerprintForMatch(ctx.contentRoot, r.file, m)));
           if (slot) legacySuppressed++;
         }
+        if (!slot && unbound) unboundNotApplied++;
       } else {
         const bound = usable(rootPositionalFingerprint(ctx.contentRoot, r.file, m)).filter(
           c => c.entry.file_digest !== undefined,
@@ -509,5 +594,5 @@ export function applyBaseline(
     }
     if (kept.length > 0) out.push({ file: r.file, matches: kept });
   }
-  return { results: out, suppressed, legacySuppressed, legacyFileDigestSuppressed };
+  return { results: out, suppressed, legacySuppressed, legacyFileDigestSuppressed, unboundNotApplied };
 }

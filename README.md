@@ -83,7 +83,7 @@ Add to your MCP config (`~/.cursor/mcp.json`, `claude_desktop_config.json`, etc.
 The form above installs the latest version each time the editor starts. To pin one, use the same config with the version in the package argument:
 
 ```json
-      "args": ["-y", "@vaultcompass/vault-guard-mcp@1.15.5"]
+      "args": ["-y", "@vaultcompass/vault-guard-mcp@1.16.0"]
 ```
 
 vault-guard exposes `scan_text`, `scan_file`, and `scan_workspace` tools. Your AI agent can call them before applying any edit that touches secrets.
@@ -175,8 +175,8 @@ vault-guard check src/api.ts       # single file
 
 # Pull-request mode: config and baseline come from the base ref, the head tree
 # is what gets scanned. See "Pull requests" under CI below. Never in a hook.
-vault-guard scan . --trust-base origin/main
-vault-guard check --trust-base origin/main
+vault-guard scan . --trust-base refs/remotes/origin/main
+vault-guard check --trust-base refs/remotes/origin/main
 
 # Accept the findings already on your default branch (see "Baseline" below).
 vault-guard baseline                 # dry run: print what would be accepted
@@ -468,11 +468,13 @@ same workflow, permissions and pin included.
 No `version` input in that example, because the default is the scanner version
 this Action tag shipped with. Leaving it out is the recommended shape: the tag
 then decides the scanner, and there is one pin to bump instead of two that can
-disagree.
+disagree. From `@v1.16.0` the Action refuses a `version` below 1.16.0 on every
+event, so a workflow that sets an older one has to remove the input or raise
+it.
 
 **The Action tag and the scanner version are separate numbers, and they do not
-have to match.** `vaultcompasshq/vault-guard@v1.15.5` installs
-`@vaultcompass/vault-guard@1.15.5`. This is a package release, so the two move
+have to match.** `vaultcompasshq/vault-guard@v1.16.0` installs
+`@vaultcompass/vault-guard@1.16.0`. This is a package release, so the two move
 together. They are still allowed to come apart: `vaultcompasshq/vault-guard@v1.7.4`
 installed `@vaultcompass/vault-guard@1.7.0`, because that release changed the
 Action and nothing in the scanner, so there was no new scanner to publish. Read
@@ -523,18 +525,31 @@ a directory, so a `.vault-guard.local.json` added beside an existing
 `.vault-guard.json` never wins; deleting the committed file in the same commit
 is what hands the run to the added one.
 
-The Action passes `--trust-base origin/$GITHUB_BASE_REF` on pull-request events
-by default, through the step's `env` block rather than by substituting an
-expression into a shell script. You can run the same judgment locally:
+On pull-request events the Action passes `--trust-base` with a full commit id:
+the commit GitHub merged the pull request onto, or the event's base commit when
+that merge is not what is checked out. If the config or the baseline on the base
+branch has changed since that commit, the step exits 2 and asks you to
+update the branch, so a re-run never passes by older rules. A checkout that does
+not contain the pull request is exit 2 as well. You can run the same judgment
+locally:
 
 ```bash
-vault-guard scan . --trust-base origin/main
+vault-guard scan . --trust-base refs/remotes/origin/main
 ```
+
+The base is resolved once, to a commit id, and every control input is read from
+that commit. Pass a full ref name or a full commit id. A short name such as
+`origin/main` works while it is one branch and no tag has the same name, and
+`HEAD~1` works for a local check. Anything else stops the run with exit 2 and a
+message that says what to pass: a bare tag name (use `refs/tags/v1.2.0`), a
+shortened commit id, `FETCH_HEAD`, or `@{u}`. On a disk that ignores case, as macOS disks do by default, two branches
+whose names differ only in case can be mixed up by git itself, so pass a full
+commit id there.
 
 What changes in that mode:
 
 - `.vault-guard.json`, `.vault-guard.local.json` and the baseline are read from
-  the ref with `git show`. Nothing is checked out and nothing is written.
+  that commit with git. Nothing is checked out and nothing is written.
 - A control input the head changed is printed as a proposal and **not applied**:
   `config changed in this pull request (2 patterns added to ignore, fail_on
   lowered)`. The parenthesis names every top-level config setting the head
@@ -742,10 +757,12 @@ The file keeps two lists:
   "comment": "Written by vault-guard baseline --write; ...",
   "content_fingerprint_format": "vg-fp-v3",
   "file_digest_format": "vg-fd-v2",
+  "line_digest_format": "vg-ld-v1",
   "fingerprints": ["<positional sha256>"],
   "entries": [
     { "fingerprint": "<content key, vg-fp-v3>", "rule": "jwt-token",
-      "file": "data/rows.csv", "line": 7187, "severity": "high", "count": 1 },
+      "file": "data/rows.csv", "line": 7187, "severity": "high", "count": 1,
+      "line_digest": "<line digest, vg-ld-v1>" },
     { "fingerprint": "<positional sha256>", "rule": "ssh-private-key",
       "file": "keys/id.pem", "line": 1, "severity": "critical", "count": 1,
       "file_digest": "<file digest, vg-fd-v2>" }
@@ -755,9 +772,14 @@ The file keeps two lists:
 
 - **`entries`** is what 1.10.0 and later match on, and only that list when it is
   present. An entry's key is the file's path from the repository root, the rule
-  and a digest of the matched text, not the line, so moving a finding keeps it
-  accepted while a different value, a rename or a copy into another file is a new
-  finding. An entry suppresses at most `count` matches, so a pasted second copy
+  and a digest of the matched text, not the line number, so moving a finding keeps
+  it accepted while a different value, a rename or a copy into another file is a new
+  finding. Its `line_digest` (a slow digest of the whole source line, without
+  leading and trailing blanks) also has to be unchanged, so any other edit to that
+  line reports the finding again. An entry from a release that wrote no
+  `line_digest` applies only where the matched text is a complete token on its
+  line; when one is not applied the run says so (`baseline.entry_not_applied` in
+  JSON): review the finding and regenerate the file. An entry suppresses at most `count` matches, so a pasted second copy
   surfaces, and only while the finding's severity is no higher than the recorded
   one, so a rule raised later surfaces again. For rules that match only a fixed
   marker (`ssh-private-key`, `gcp-service-account`, and every rule you add with
@@ -813,10 +835,12 @@ tracked file with an accepted marker-only finding and refuses, writing
 nothing, if the cap is reached. Files this release writes carry
 `"file_digest_format": "vg-fd-v2"` at the top level.
 
-**Baselines written before vg-fp-v3 or vg-fd-v2.** Throughout 1.15.x an
+**Baselines written before vg-fp-v3 or vg-fd-v2.** Throughout 1.16.x an
 entry in an old form still suppresses its finding (same count and severity
 rules): a content key in the `vg-fp-v2` form, or a marker-only entry whose
-`file_digest` is the plain SHA-256 of the file. The run says so: a `Baseline
+`file_digest` is the plain SHA-256 of the file. A `vg-fp-v2` entry has no
+`line_digest`, so it applies only where the matched text is a complete token on
+its line, as above. The run says so: a `Baseline
 outdated:` line in text mode and a `baseline.outdated` warning diagnostic in
 JSON and SARIF, whose `legacy_format` names which. Regenerate the file with
 `vault-guard baseline --write` from the repository root and commit it through
@@ -824,14 +848,14 @@ review; the writer reports the old entries as converted and writes neither
 old form. Regenerate only once every runner that reads the file (CI, hooks,
 laptops, an umbrella's pinned gate) is on a release that reads the new forms:
 an older scanner does not match them, so every regenerated entry would block
-there. Both old forms are dropped no earlier than 1.16.0. A
+there. Both old forms are dropped no earlier than 1.17.0. A
 scoped `baseline --write <path>` refuses, writing nothing, while the file is
 not marked with both formats and holds entries outside that path which could
 be in an old form; run a full write first. Under `--trust-base` the baseline
 is the base branch's, so a pull request cannot supply an entry in either old
 form for its own finding. Past the derivation cap no entry in a slow form can
-match a finding, but an old-form entry (one SHA-256 to check) still can for
-this one release.
+match a finding, but an old-form entry (one SHA-256 to check) still can for as
+long as the old forms are read.
 
 **Inline suppression:**
 

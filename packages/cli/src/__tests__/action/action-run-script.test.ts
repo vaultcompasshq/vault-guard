@@ -28,12 +28,14 @@
 import { execFileSync } from 'child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -76,7 +78,7 @@ const INSTALL_STEP = 'Install vault-guard outside the workspace';
 const RUN_STEP = 'Run vault-guard';
 
 const DEFAULT_INPUTS: Record<string, string> = {
-  version: '1.15.5',
+  version: '1.16.0',
   path: '.',
   format: 'sarif',
   'sarif-output': 'vault-guard-results.sarif',
@@ -310,7 +312,7 @@ describe('action.yml "Install vault-guard outside the workspace"', () => {
     const run = runInstall();
     expect(run.status).toBe(0);
     expect(run.record).toContain(
-      'argv=install -g --ignore-scripts @vaultcompass/vault-guard@1.15.5',
+      'argv=install -g --ignore-scripts @vaultcompass/vault-guard@1.16.0',
     );
   });
 
@@ -579,16 +581,14 @@ describe('action.yml runs the installed scanner and nothing else', () => {
 
   it('passes --trust-base on a pull_request event and nowhere else', () => {
     // GITHUB_BASE_REF is set by GitHub on, and only on, a pull_request event, so
-    // it is what decides the default. The origin/ prefix is part of what this
-    // asserts: a bare "main" would not resolve after a detached-HEAD checkout.
+    // it is what decides the default. Which commit it passes on such an event
+    // is asserted on real checkouts, in "the base commit of a pull request".
     const invoke = (env: Record<string, string>, inputs: Record<string, string> = {}) =>
       argvFor({ 'sarif-output': 'args.txt', ...inputs }, env);
 
     expect(invoke({})).not.toContain('--trust-base');
-    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--trust-base origin/main');
-    expect(invoke({ GITHUB_BASE_REF: 'main' }, { 'trust-base': 'origin/release' })).toContain(
-      '--trust-base origin/release',
-    );
+    // An explicit input is passed off a pull request too.
+    expect(invoke({}, { 'trust-base': 'origin/release' })).toContain('--trust-base origin/release');
   });
 
   it('refuses a scan path that resolves outside the workspace through a symlink', () => {
@@ -822,5 +822,289 @@ describe('action.yml "Run vault-guard", under GitHub bash flags', () => {
     expect(run.status).toBe(1);
     expect(run.outputs).toContain('exit_code=1');
     expect(run.stdout).toContain('found secrets');
+  });
+});
+
+// Real checkouts: what the step passes, and when it stops instead.
+describe('action.yml "Run vault-guard", the base commit of a pull request', () => {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+    }).trim();
+
+  interface Pull {
+    runner: Runner;
+    base: string;
+    head: string;
+    merge: string;
+    commit: (file: string, message: string) => string;
+  }
+
+  // main at `base`, a pull request at `head`, and GitHub's merge of the two
+  // checked out, as actions/checkout leaves it.
+  function pull(inputs: Record<string, string> = {}): Pull {
+    const runner = makeRunner({ 'sarif-output': 'args.txt', ...inputs });
+    installStubScanner(runner, { echoArgs: true });
+    const ws = runner.workspace;
+    const commit = (file: string, message: string): string => {
+      mkdirSync(path.dirname(path.join(ws, file)), { recursive: true });
+      writeFileSync(path.join(ws, file), `${message}\n`);
+      git(ws, 'add', '-f', file);
+      git(ws, 'commit', '-qm', message);
+      return git(ws, 'rev-parse', 'HEAD');
+    };
+    git(ws, 'init', '-q', '-b', 'main');
+    const base = commit('a.txt', 'base');
+    git(ws, 'checkout', '-q', '-b', 'feature');
+    const head = commit('b.txt', 'head');
+    git(ws, 'checkout', '-q', '--detach', base);
+    git(ws, 'merge', '-q', '--no-ff', '-m', 'merge', head);
+    const merge = git(ws, 'rev-parse', 'HEAD');
+    git(ws, 'update-ref', 'refs/remotes/origin/main', base);
+    return { runner, base, head, merge, commit };
+  }
+
+  const run = (p: Pull, env: Record<string, string> = {}): RunResult & { args: string } => {
+    const r = runStepFor(p.runner, {
+      GITHUB_BASE_REF: 'main',
+      VG_EVENT_NAME: 'pull_request',
+      VG_EVENT_SHA: p.merge,
+      VG_PR_HEAD_SHA: p.head,
+      VG_PR_BASE_SHA: p.base,
+      ...env,
+    });
+    return { ...r, args: existsSync(r.sarifPath) ? readFileSync(r.sarifPath, 'utf-8') : '' };
+  };
+
+  // A newer commit on the base branch, touching one file.
+  const moveBase = (p: Pull, file: string): string => {
+    const ws = p.runner.workspace;
+    git(ws, 'checkout', '-q', '--detach', p.base);
+    const tip = p.commit(file, 'newer');
+    git(ws, 'update-ref', 'refs/remotes/origin/main', tip);
+    git(ws, 'checkout', '-q', '--detach', p.merge);
+    return tip;
+  };
+
+  function expectStopped(r: RunResult & { args: string }, says: string): void {
+    expect(r.stdout).toContain(says);
+    expect(r.args).toBe('');
+    expect(r.outputs).toContain('exit_code=2');
+    expect(r.status).toBe(2);
+  }
+
+  it('declares every value it reads from the event', () => {
+    const env = action.extractStepEnv(RUN_STEP);
+    expect(env.GITHUB_BASE_REF).toBe('${{ github.base_ref }}');
+    expect(env.VG_EVENT_NAME).toBe('${{ github.event_name }}');
+    expect(env.VG_EVENT_SHA).toBe('${{ github.sha }}');
+    expect(env.VG_PR_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
+    expect(env.VG_PR_BASE_SHA).toBe('${{ github.event.pull_request.base.sha }}');
+  });
+
+  it("passes the first parent of GitHub's merge, not the older commit the event names", () => {
+    const p = pull();
+    const older = git(p.runner.workspace, 'commit-tree', '-m', 'older', `${p.base}^{tree}`);
+    const r = run(p, { VG_PR_BASE_SHA: older });
+    expect(r.status).toBe(0);
+    expect(r.args).toContain(`--trust-base ${p.base}`);
+    expect(r.stdout).toContain(`base branch main, read at commit ${p.base}`);
+  });
+
+  it('passes the event base for a head checkout, even a head that is itself a merge', () => {
+    const p = pull();
+    git(p.runner.workspace, 'checkout', '-q', '--detach', p.head);
+    expect(run(p).args).toContain(`--trust-base ${p.base}`);
+    // The checked-out merge is the author's own: its first parent is not used.
+    const q = pull();
+    const first = git(q.runner.workspace, 'commit-tree', '-m', 'chosen', `${q.base}^{tree}`);
+    const own = git(q.runner.workspace, 'commit-tree', '-m', 'own merge', '-p', first, '-p', q.head, `${q.merge}^{tree}`);
+    git(q.runner.workspace, 'checkout', '-q', '--detach', own);
+    const r = run(q);
+    expect(r.args).toContain(`--trust-base ${q.base}`);
+    expect(r.args).not.toContain(first);
+  });
+
+  it('never takes the base from a ref: with a fork checked out, origin/main is the fork\'s', () => {
+    for (const event of ['pull_request', 'pull_request_target']) {
+      const p = pull();
+      const fork = moveBase(p, 'c.txt');
+      git(p.runner.workspace, 'checkout', '-q', '--detach', p.head);
+      const r = run(p, { VG_EVENT_NAME: event });
+      expect(r.args).toContain(`--trust-base ${p.base}`);
+      expect(r.args).not.toContain(fork);
+      const q = pull();
+      moveBase(q, '.vault-guard.json');
+      git(q.runner.workspace, 'checkout', '-q', '--detach', q.head);
+      expectStopped(run(q, { VG_EVENT_NAME: event }), 'Update this branch from main and push');
+    }
+  });
+
+  it('stops when the base commit is not in the checkout, or the event names none', () => {
+    const p = pull();
+    git(p.runner.workspace, 'checkout', '-q', '--detach', p.head);
+    expectStopped(run(p, { VG_PR_BASE_SHA: 'a'.repeat(40) }), 'fetch-depth: 0');
+    expectStopped(run(p, { VG_PR_BASE_SHA: '' }), 'no base commit');
+    expectStopped(run(p, { VG_PR_BASE_SHA: 'main' }), 'no base commit');
+  });
+
+  it('stops when the checkout does not contain the pull request', () => {
+    // The default checkout on pull_request_target, and `ref: main`, with a
+    // base branch that has moved on or has not.
+    for (const event of ['pull_request', 'pull_request_target']) {
+      const p = pull();
+      git(p.runner.workspace, 'checkout', '-q', '--detach', p.base);
+      expectStopped(run(p, { VG_EVENT_NAME: event }), 'does not contain this pull request');
+      moveBase(p, 'c.txt');
+      git(p.runner.workspace, 'checkout', '-q', '--detach', p.base);
+      expectStopped(run(p, { VG_EVENT_NAME: event }), 'does not contain this pull request');
+    }
+    // A commit message is not a parent.
+    const q = pull();
+    const says = git(q.runner.workspace, 'commit-tree', '-m', `x\n\nparent ${q.head}`, `${q.base}^{tree}`);
+    git(q.runner.workspace, 'checkout', '-q', '--detach', says);
+    expectStopped(run(q), 'does not contain this pull request');
+    expectStopped(run(q, { VG_PR_HEAD_SHA: '' }), 'no head commit');
+    expectStopped(run(q, { VG_PR_HEAD_SHA: 'main' }), 'no head commit');
+  });
+
+  it('a branch with commits on top of the head still contains it', () => {
+    const p = pull();
+    git(p.runner.workspace, 'checkout', '-q', '--detach', p.merge);
+    p.commit('d.txt', 'on top');
+    expect(run(p).args).toContain(`--trust-base ${p.base}`);
+  });
+
+  it('a newer base branch passes when the rules there are the same', () => {
+    const p = pull();
+    moveBase(p, 'c.txt');
+    expect(run(p).args).toContain(`--trust-base ${p.base}`);
+  });
+
+  it.each(['.vault-guard.json', '.vault-guard.local.json', '.Vault-Guard.baseline.json'])(
+    'stops when %s on the base branch has changed since',
+    (file) => {
+      const p = pull();
+      moveBase(p, file);
+      expectStopped(run(p), 'Update this branch from main and push');
+    },
+  );
+
+  it('sees a rule changed at the root when the scan path is a subdirectory', () => {
+    const p = pull({ path: 'sub' });
+    moveBase(p, '.vault-guard.json');
+    expectStopped(run(p), 'Update this branch from main and push');
+  });
+
+  it('a rule file beside the scan path or below it is not one of its rules', () => {
+    const move = (file: string): Pull => {
+      const p = pull({ path: 'sub' });
+      moveBase(p, file);
+      // git removes a directory it leaves empty.
+      mkdirSync(path.join(p.runner.workspace, 'sub'), { recursive: true });
+      return p;
+    };
+    for (const file of ['other/.vault-guard.json', 'sub/deeper/.vault-guard.json']) {
+      const p = move(file);
+      expect(run(p).args).toContain(`--trust-base ${p.base}`);
+    }
+    expectStopped(run(move('sub/.vault-guard.json')), 'Update this branch from main and push');
+  });
+
+  it('stops when the path goes through a symlink or into another repository in the checkout', () => {
+    const p = pull({ path: 'app/inner' });
+    const ws = p.runner.workspace;
+    renameSync(path.join(ws, 'app'), path.join(ws, 'lenient'));
+    symlinkSync('lenient', path.join(ws, 'app'));
+    expectStopped(run(p), 'goes through a symlink in the checkout');
+    // A repository inside the checkout that is not the pull request's.
+    const q = pull({ path: 'sub', 'trust-base': p.base });
+    const sub = path.join(q.runner.workspace, 'sub');
+    git(sub, 'init', '-q');
+    git(sub, 'commit', '-q', '--allow-empty', '-m', 'other');
+    expectStopped(run(q), 'does not contain this pull request');
+    expectStopped(run(q, { GITHUB_BASE_REF: '', VG_PR_HEAD_SHA: '' }), 'leads into a submodule');
+    // A real submodule: the commit it is at cannot contain the pull request.
+    const s = pull({ path: 'mod' });
+    const sw = s.runner.workspace;
+    renameSync(path.join(sw, 'mod'), path.join(sw, 'made-by-the-runner'));
+    git(sw, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', `file://${sw}`, 'mod');
+    git(sw, 'commit', '-qm', 'submodule');
+    const withMod = git(sw, 'rev-parse', 'HEAD');
+    expectStopped(run({ ...s, head: withMod }, { VG_EVENT_SHA: withMod }), 'and not one in a submodule');
+    // The rules are only read from a base in pull-request mode.
+    expect(runStepFor(p.runner, { GITHUB_BASE_REF: '' }).status).toBe(0);
+  });
+
+  it('takes a checkout in a directory of the workspace', () => {
+    // actions/checkout with `path: src`: the workspace is no repository.
+    const p = pull({ path: 'src' });
+    const ws = p.runner.workspace;
+    mkdirSync(path.join(ws, 'src'), { recursive: true });
+    renameSync(path.join(ws, '.git'), path.join(ws, 'src', '.git'));
+    expect(run(p).args).toContain(`--trust-base ${p.base}`);
+  });
+
+  it('takes the pull request checked out in a directory of another checkout', () => {
+    // pull_request_target with the base at the root and the change in `pr`.
+    const p = pull({ path: 'pr' });
+    const ws = p.runner.workspace;
+    mkdirSync(path.join(ws, 'pr'), { recursive: true });
+    renameSync(path.join(ws, '.git'), path.join(ws, 'pr', '.git'));
+    git(ws, 'init', '-q');
+    git(ws, 'commit', '-q', '--allow-empty', '-m', 'the base');
+    expect(run(p, { VG_EVENT_NAME: 'pull_request_target' }).args).toContain(`--trust-base ${p.base}`);
+  });
+
+  it('looks for the pull request on an event that has one and no base ref', () => {
+    const p = pull();
+    const none = { GITHUB_BASE_REF: '', VG_EVENT_NAME: 'pull_request_review' };
+    expect(run(p, none).status).toBe(0);
+    const q = pull();
+    git(q.runner.workspace, 'checkout', '-q', '--detach', q.base);
+    expectStopped(run(q, none), 'does not contain this pull request');
+  });
+
+  it('a planted tag or branch changes nothing', () => {
+    const p = pull();
+    for (const ref of ['refs/tags/origin/main', 'refs/heads/origin/main', 'refs/tags/main', 'refs/tags/HEAD', 'refs/heads/HEAD']) {
+      git(p.runner.workspace, 'update-ref', ref, p.head);
+    }
+    expect(run(p).args).toContain(`--trust-base ${p.base}`);
+  });
+
+  it('stops when the base branch is not in the checkout', () => {
+    const p = pull();
+    git(p.runner.workspace, 'update-ref', '-d', 'refs/remotes/origin/main');
+    expectStopped(run(p), 'the base branch main is not in the checkout');
+  });
+
+  it('stops when the scan path is a repository made of committed files', () => {
+    const p = pull({ path: 'sub' });
+    const sub = path.join(p.runner.workspace, 'sub');
+    git(p.runner.dir, 'init', '-q', '--bare', path.join(p.runner.dir, 'bare'));
+    for (const name of ['HEAD', 'objects', 'refs']) {
+      cpSync(path.join(p.runner.dir, 'bare', name), path.join(sub, name), { recursive: true });
+    }
+    expectStopped(run(p), 'holds HEAD and refs (or commondir)');
+    // The other layout git accepts: HEAD, and a file saying where the rest is.
+    const q = pull({ path: 'sub' });
+    const other = path.join(q.runner.workspace, 'sub');
+    cpSync(path.join(p.runner.dir, 'bare', 'HEAD'), path.join(other, 'HEAD'));
+    writeFileSync(path.join(other, 'commondir'), '../common\n');
+    expectStopped(run(q), 'holds HEAD and refs (or commondir)');
+  });
+
+  it('an explicit input is passed as it is, once the pull request is what is checked out', () => {
+    const p = pull({ 'trust-base': 'refs/remotes/origin/release' });
+    expect(run(p, { VG_PR_BASE_SHA: '' }).args).toContain('--trust-base refs/remotes/origin/release');
+    const q = pull({ 'trust-base': 'refs/remotes/origin/release' });
+    git(q.runner.workspace, 'checkout', '-q', '--detach', q.base);
+    expectStopped(run(q), 'does not contain this pull request');
+    // Not a pull request: nothing to contain.
+    expect(run(q, { GITHUB_BASE_REF: '', VG_PR_HEAD_SHA: '' }).args).toContain('--trust-base refs/remotes/origin/release');
   });
 });

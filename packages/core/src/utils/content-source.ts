@@ -1,8 +1,9 @@
-import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
 import { GitError } from '../errors';
+import { refuseCommittedRepository } from './committed-repository';
+import { GIT_PINS } from './git-env';
 import type { IgnoreDirectiveHits, PlaceholderSkipHits, SecretScanner } from '../scanners/secret-scanner';
 import type { MatchSource, SecretMatch } from '../types';
 import { BlobBatchReader, batchCheckBlobs, type BlobCheck } from './blob-reader';
@@ -13,11 +14,15 @@ import {
   isLfsPointer,
   type BinaryFamily,
 } from './binary-type';
+import { severityRank } from './fail-on';
+import { spawnGitSync } from './git-exec';
 import { applyPathAwareSeverity } from './path-severity';
 import { defaultScanClock, timeSpan, type ClockMeasure, type ScanClock } from './scan-clock';
 import { MAX_SCAN_FILE_BYTES } from './scan-file';
 import { decodeDiskCopy, decodeTextBuffer } from './text-decode';
 import { climbsOut } from './dot-dot';
+import { PathListingError, decodeListing, escapePathText } from './git-paths';
+import { MATCH_LINE } from '../value-digest';
 
 /**
  * Where a tracked file's content comes from (design 2026-10-12, section 2).
@@ -85,17 +90,21 @@ export function runContentGit(
   env: NodeJS.ProcessEnv,
   input?: string,
 ): string {
-  const argv = ['-c', 'core.quotePath=false', ...args];
-  const r = spawnSync('git', argv, {
+  const argv = [...GIT_PINS, '-c', 'core.quotePath=false', ...args];
+  // Read as bytes: the output carries paths, and it is decoded only once it is
+  // known to be valid UTF-8 (utils/git-paths.ts). A path that is not stops the
+  // run here, before any parser below keys a map by a replaced character.
+  const r = spawnGitSync(argv, {
     cwd,
     env,
-    encoding: 'utf-8',
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     maxBuffer: 512 * 1024 * 1024,
     ...(input !== undefined ? { input } : {}),
   });
-  if (r.error === undefined && r.status === 0) return r.stdout;
-  const stderr = typeof r.stderr === 'string' ? r.stderr.trim() : '';
+  if (r.error === undefined && r.status === 0) {
+    return decodeListing(r.stdout, `the output of git ${gitSubcommand(args)}`);
+  }
+  const stderr = Buffer.isBuffer(r.stderr) ? r.stderr.toString('utf-8').trim() : '';
   const err = r.error ?? new Error(`git exited with status ${String(r.status)}`);
   throw new GitError(
     `vault-guard: git failed while deciding where tracked content in ${cwd} is read from: ` +
@@ -107,6 +116,18 @@ export function runContentGit(
 
 function splitZ(out: string): string[] {
   return out.split('\0').filter(s => s.length > 0);
+}
+
+/** The git subcommand of an argv, skipping `-c key=value` pairs: what a message names. */
+function gitSubcommand(args: string[]): string {
+  let i = 0;
+  while (args[i] === '-c') i += 2;
+  return args[i] ?? '';
+}
+
+/** A record a listing parser does not recognise: could-not-run, never skipped. */
+function malformed(record: string, listing: string): never {
+  throw new PathListingError('malformed', escapePathText(record), listing);
 }
 
 /**
@@ -132,7 +153,8 @@ export function inspectWorktree(
     env,
   );
   for (const record of splitZ(out)) {
-    if (record.length < 4) continue;
+    // `XY SP path`. Anything shorter, or without the space, is not a status record.
+    if (record.length < 4 || record[2] !== ' ') malformed(record, 'git status');
     status.set(record.slice(3), record.slice(0, 2));
   }
   const attrs = new Map<string, PathAttributes>();
@@ -144,6 +166,10 @@ export function inspectWorktree(
       relPaths.map(p => `${p}\0`).join(''),
     );
     const parts = attrOut.split('\0');
+    // `path NUL attribute NUL value NUL` per answer, so triples and one empty tail.
+    if (parts[parts.length - 1] !== '' || (parts.length - 1) % 3 !== 0) {
+      malformed(parts[parts.length - 1] ?? '', 'git check-attr');
+    }
     for (let i = 0; i + 2 < parts.length; i += 3) {
       const [p, attr, value] = [parts[i], parts[i + 1], parts[i + 2]];
       const entry = attrs.get(p) ?? { filter: false };
@@ -617,6 +643,24 @@ function foldHits(into: IgnoreDirectiveHits, blob: IgnoreDirectiveHits, disk: Ig
 }
 
 const valueKey = (m: SecretMatch): string => `${m.type}\0${m.valueDigest ?? ''}`;
+const sameLine = (a: SecretMatch, b: SecretMatch): boolean => a[MATCH_LINE]?.key() === b[MATCH_LINE]?.key();
+
+/**
+ * The one finding kept for two paired copies. A rule's match can end before
+ * the value does, so equal matched text on two different lines is the same
+ * value for certain only where the match is a complete token in both. In any
+ * other case the kept finding is marked, and no baseline entry suppresses it
+ * (`MatchLine.copiesDiffer`): the copy that was merged away could hold a
+ * value nobody accepted.
+ */
+function mergedFinding(kept: SecretMatch, other: SecretMatch): SecretMatch {
+  const a = kept[MATCH_LINE];
+  const b = other[MATCH_LINE];
+  if (a === undefined) return kept;
+  const marked = a.copiesDiffer || b?.copiesDiffer === true;
+  const sameValue = sameLine(kept, other) || (a.wholeToken && b?.wholeToken === true);
+  return marked || !sameValue ? { ...kept, [MATCH_LINE]: a.asCopiesDiffer() } : kept;
+}
 const identityKey = (m: SecretMatch): string =>
   `${m.type}\0${m.valueDigest ?? ''}\0${m.line}\0${m.offset}\0${m.matchLength}`;
 
@@ -633,44 +677,103 @@ const identityKey = (m: SecretMatch): string =>
  * stage) copy, as before (design 2026-10-17 data files, section 6.5). The
  * same key bytes can be demoted in one copy and not in another, and a value
  * that is critical in any copy is reported critical, from that copy.
+ *
+ * Copies on equal lines are paired before any others, so an edit to one line
+ * never takes the partner of another. A pair whose lines differ goes through
+ * {@link mergedFinding}.
  */
 export function mergeCopies(blobSides: SecretMatch[][], disk: SecretMatch[]): SecretMatch[] {
   const blob: SecretMatch[] = [];
-  // For each value key, the positions in `blob` not yet paired with a later copy.
-  const open = new Map<string, number[]>();
-  const rank = (m: SecretMatch): number => MERGE_SEVERITY_RANK[m.severity];
   /** Pair `m` with an open earlier copy: true when one existed (then `m` is merged into it). */
-  const pair = (m: SecretMatch, from: Map<string, number[]>): boolean => {
+  const pair = (m: SecretMatch, open: OpenCopies, onEqualLine: boolean): boolean => {
     if (m.valueDigest === undefined) return false;
-    const list = from.get(valueKey(m));
-    if (list === undefined || list.length === 0) return false;
-    // The lowest-severity open copy first, so a higher copy is never wasted on a critical one.
-    let at = 0;
-    for (let j = 1; j < list.length; j++) if (rank(blob[list[j]]) < rank(blob[list[at]])) at = j;
-    const pos = list[at];
-    list.splice(at, 1);
-    if (rank(m) > rank(blob[pos])) blob[pos] = m;
+    const pos = open.take(m, onEqualLine);
+    if (pos === undefined) return false;
+    const earlier = blob[pos];
+    blob[pos] = mergeRank(m) > mergeRank(earlier) ? mergedFinding(m, earlier) : mergedFinding(earlier, m);
     return true;
   };
-  blobSides.forEach((side, i) => {
-    // A later stage is deduplicated only against the earlier stages.
-    const before = new Map([...open].map(([k, v]) => [k, [...v]]));
-    for (const m of side) {
-      if (i > 0 && pair(m, before)) continue;
-      blob.push(m);
-      if (m.valueDigest !== undefined) {
-        const k = valueKey(m);
-        const list = open.get(k) ?? [];
-        list.push(blob.length - 1);
-        open.set(k, list);
-      }
-    }
-  });
-  const kept = disk.filter(m => !pair(m, open));
+  /** The matches of `side` that no copy already in `blob` took, in order. */
+  const unpaired = (side: SecretMatch[]): SecretMatch[] => {
+    if (side.length === 0 || blob.length === 0) return side;
+    const open = new OpenCopies(blob, side);
+    const rest = new Set(side.filter(m => !pair(m, open, true)));
+    for (const m of [...rest]) if (pair(m, open, false)) rest.delete(m);
+    return [...rest];
+  };
+  // A later stage is deduplicated only against the earlier stages: `blob`
+  // holds those, and nothing of its own, while it is paired.
+  for (const side of blobSides) for (const m of unpaired(side)) blob.push(m);
+  const kept = unpaired(disk);
   return [...blob, ...kept];
 }
 
-const MERGE_SEVERITY_RANK: Record<SecretMatch['severity'], number> = { low: 1, medium: 2, high: 3, critical: 4 };
+/**
+ * A name outside the four ranks with critical ({@link severityRank}), as it
+ * does at the gate: a merge must not throw on it, nor report a lower copy,
+ * which might not block, in its place.
+ */
+const mergeRank = (m: SecretMatch): number => severityRank(m.severity);
+
+/** Positions of one severity, in order; those before `next` are used up. */
+interface PositionQueue {
+  positions: number[];
+  next: number;
+}
+
+/**
+ * The positions in `blob` that one side can still be paired with, for
+ * {@link mergeCopies}. The lowest-severity open copy comes first, so a higher
+ * copy is never wasted on a critical one, and among equals the earliest.
+ *
+ * Positions are queued by value, and by value and line, one queue per
+ * severity, so a pairing costs the same however often a value repeats: a file
+ * can hold one value many thousands of times. A position taken through one
+ * index is passed over in the other. A paired entry of `blob` may change
+ * severity, but it is taken by then and is not looked at again.
+ */
+class OpenCopies {
+  private readonly byValue = new Map<string, PositionQueue[]>();
+  private readonly byLine = new Map<string, PositionQueue[]>();
+  private readonly taken = new Set<number>();
+
+  constructor(blob: readonly SecretMatch[], side: readonly SecretMatch[]) {
+    const wanted = new Set(side.map(valueKey));
+    blob.forEach((m, pos) => {
+      if (m.valueDigest === undefined || !wanted.has(valueKey(m))) return;
+      OpenCopies.add(this.byValue, valueKey(m), mergeRank(m), pos);
+      OpenCopies.add(this.byLine, OpenCopies.lineKey(m), mergeRank(m), pos);
+    });
+  }
+
+  /** Two matches share it when their values are equal and {@link sameLine} holds. */
+  private static lineKey(m: SecretMatch): string {
+    return `${valueKey(m)}\0${m[MATCH_LINE]?.key() ?? ''}`;
+  }
+
+  private static add(index: Map<string, PositionQueue[]>, key: string, rank: number, pos: number): void {
+    let queues = index.get(key);
+    if (queues === undefined) {
+      queues = [1, 2, 3, 4].map(() => ({ positions: [], next: 0 }));
+      index.set(key, queues);
+    }
+    queues[rank - 1].positions.push(pos);
+  }
+
+  /** Take the open position `m` pairs with, or undefined when there is none. */
+  take(m: SecretMatch, onEqualLine: boolean): number | undefined {
+    const queues = onEqualLine ? this.byLine.get(OpenCopies.lineKey(m)) : this.byValue.get(valueKey(m));
+    for (const q of queues ?? []) {
+      while (q.next < q.positions.length) {
+        const pos = q.positions[q.next++];
+        if (this.taken.has(pos)) continue;
+        this.taken.add(pos);
+        return pos;
+      }
+    }
+    return undefined;
+  }
+}
 
 /**
  * 2.5, step 3, run AFTER the baseline: a disk-copy header-only match is
@@ -1017,6 +1120,7 @@ export function listNamedTrackedFiles(
     if (!isInsideGit(dir)) continue;
     let top = topByDir.get(dir);
     if (top === undefined) {
+      refuseCommittedRepository(dir, env);
       top = canonical(runContentGit(dir, ['rev-parse', '--show-toplevel'], env).trim());
       topByDir.set(dir, top);
     }
@@ -1031,20 +1135,32 @@ export function listNamedTrackedFiles(
     const specs = group.map(g => `:(literal)${g.rel}`);
     const byRel = new Map<string, { mode: string; tag?: string; oid?: string; ours?: string; theirs?: string }>();
     if (blobSource === 'head') {
+      const listed = new Set<string>();
       for (const record of splitZ(runContentGit(top, ['ls-tree', '-z', 'HEAD', '--', ...specs], env))) {
         const t = record.indexOf('\t');
-        if (t === -1) continue;
-        const [mode, type, oid] = record.slice(0, t).split(' ');
+        const meta = t === -1 ? [] : record.slice(0, t).split(' ');
+        if (meta.length !== 3) malformed(record, 'the HEAD tree');
+        const [mode, type, oid] = meta;
+        const rel = record.slice(t + 1);
+        // One path, one entry: a second record for a path already listed
+        // would replace the first under the same key.
+        if (listed.has(rel)) throw new PathListingError('duplicate', escapePathText(rel), 'the HEAD tree');
+        listed.add(rel);
         if (type !== 'blob') continue;
-        byRel.set(record.slice(t + 1), { mode, oid });
+        byRel.set(rel, { mode, oid });
       }
     } else {
+      const listed = new Set<string>();
       for (const record of splitZ(runContentGit(top, ['ls-files', '-z', '-s', '-v', '--', ...specs], env))) {
         const t = record.indexOf('\t');
-        if (t === -1) continue;
-        const [tagCol, mode, oid, stage] = record.slice(0, t).split(' ');
-        if (mode === '160000') continue;
+        const meta = t === -1 ? [] : record.slice(0, t).split(' ');
+        if (meta.length !== 4) malformed(record, 'the index');
+        const [tagCol, mode, oid, stage] = meta;
         const rel = record.slice(t + 1);
+        // A conflicted path is listed once per stage, so the key is path and stage.
+        if (listed.has(`${stage}\0${rel}`)) throw new PathListingError('duplicate', escapePathText(rel), 'the index');
+        listed.add(`${stage}\0${rel}`);
+        if (mode === '160000') continue;
         const e = byRel.get(rel) ?? { mode, tag: tagCol };
         if (stage === '0') e.oid = oid;
         else if (stage === '2') e.ours = oid;

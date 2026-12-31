@@ -754,7 +754,7 @@ describe('.github/workflows/release.yml wiring', () => {
     // dispatch path is already covered by the branch guard above).
     const ancestryChecks = workflow.match(/git merge-base --is-ancestor/g) ?? [];
     expect(ancestryChecks).toHaveLength(1);
-    expect(workflow).toContain('git fetch origin main:refs/remotes/origin/main');
+    expect(workflow).toContain('git fetch origin +refs/heads/main:refs/remotes/origin/main');
     expect(workflow).toContain('git rev-parse --is-shallow-repository');
     expect(workflow).toContain('git fetch --unshallow origin');
   });

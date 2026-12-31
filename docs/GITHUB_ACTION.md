@@ -9,12 +9,12 @@ The composite action in the **repository root** installs the published
 1. **`actions/checkout`** of your repository **before** this action (the action
    does not check out your code; it only installs Node and the scanner).
 2. A **published** `@vaultcompass/vault-guard` at the exact version the
-   `version` input names (default `1.15.5`, the scanner this Action tag shipped
+   `version` input names (default `1.16.0`, the scanner this Action tag shipped
    with).
 
 ## The Action tag and the scanner version are two numbers
 
-`vaultcompasshq/vault-guard@v1.15.5` installs `@vaultcompass/vault-guard@1.15.5`:
+`vaultcompasshq/vault-guard@v1.16.0` installs `@vaultcompass/vault-guard@1.16.0`:
 this is a package release, so the tag and the scanner move together. They are
 still allowed to differ -- `vaultcompasshq/vault-guard@v1.7.4` installed
 `@vaultcompass/vault-guard@1.7.0`; 1.7.1 through 1.7.4 were all action-only
@@ -94,11 +94,11 @@ judge.
 
 | Input           | Default                     | Description |
 |----------------|-----------------------------|-------------|
-| `version`      | `1.15.5`                    | **Exact** version of `@vaultcompass/vault-guard`, validated against `^(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)$`. A dist-tag (`latest`, `next`, `beta`), a range, a prerelease, or a leading zero is refused, and so is anything below **1.7.0**, the oldest scanner this Action tag can drive. **On a pull request it may not go below the scanner this Action tag ships** (`1.15.5` today); pinning forward is still allowed there. The default is the scanner this Action tag shipped with; leaving the input out is the recommended shape. |
+| `version`      | `1.16.0`                    | **Exact** version of `@vaultcompass/vault-guard`, validated against `^(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)$`. A dist-tag (`latest`, `next`, `beta`), a range, a prerelease, or a leading zero is refused, and so is anything below **1.16.0**, the oldest scanner this Action tag can be run with, on every event. **On a pull request it may not go below the scanner this Action tag ships** (`1.16.0` today, the same number); pinning forward is still allowed there. The default is the scanner this Action tag shipped with; leaving the input out is the recommended shape. |
 | `path`         | `.`                         | Subdirectory to scan, relative to workspace root. Must not begin with `-`, contain `..`, or resolve outside the workspace through a symlink. |
 | `format`       | `sarif`                     | `sarif`, `json`, or `text`. |
 | `sarif-output` | `vault-guard-results.sarif` | Output file path **under** `GITHUB_WORKSPACE`. May not resolve under `.github/`, and may not resolve through a symlink at the file or at any directory on the way to it. |
-| `trust-base`   | `auto`                      | Pull-request mode. `auto` passes `--trust-base origin/$GITHUB_BASE_REF` when that variable is set; any other value is used as the ref. There is deliberately no value that turns it off. |
+| `trust-base`   | `auto`                      | Pull-request mode. `auto` passes the base commit as a full commit id on a pull request (see [Pull requests](#pull-requests)); any other value is used as the ref, and should be a full ref name or a full commit id: a bare tag name, a shortened commit id and a short name that matches more than one ref are refused. There is deliberately no value that turns it off. |
 
 ### `version: latest` is refused
 
@@ -111,18 +111,27 @@ on a step that ran from inside the checkout, was one committed file away from
 the tree handing over its own scanner. **Remove the input** rather than pinning
 it: the default is already the right pin.
 
-### A `version` below 1.7.0 is refused too
+### A `version` below 1.16.0 is refused too
 
 Shape is not capability. Passing the semver pattern proves the input names a
 version; it says nothing about whether that version understands the arguments
-this Action tag hands it. The scan passes `--trust-base`, which the scanner
-added in 1.7.0, and an older scanner answers an unknown option with exit 1, the
-same code it uses for findings.
+this Action tag hands it, or makes the checks the tag relies on. The floor was
+first 1.7.0: the scan passes `--trust-base`, which the scanner added in 1.7.0,
+and an older scanner answers an unknown option with exit 1, the same code it
+uses for findings.
 
-So the Action declares the oldest scanner it can drive and refuses anything
-below it at input validation, naming both numbers. The floor tracks THE FLAGS
-THE TAG PASSES, not the tag number, and it moves in whichever release starts
-passing a newer flag.
+From `@v1.16.0` the floor is 1.16.0. A scanner from 1.7.0 to 1.15.5 accepts
+every argument the Action passes and runs to the end, but without the checks
+1.16.0 added to how `--trust-base` reads the base commit and to how a baseline
+entry is matched. The Action is written for a scanner that makes them, so it
+refuses an older one on every event: push, schedule and manual runs as well as
+pull requests. **If your workflow sets `version` to anything below 1.16.0,
+remove the input or raise it.**
+
+So the Action declares the oldest scanner it can be run with and refuses
+anything below it at input validation, naming both numbers. The floor tracks
+WHAT THE TAG PASSES AND RELIES ON, not the tag number, and it moves in whichever
+release starts passing a newer flag or relying on a newer check.
 
 This is the shape that produced the bug: a repository whose workflow pinned
 `version: 1.4.1` while Dependabot moved only the Action SHA got told it was
@@ -132,13 +141,15 @@ automation looks.
 
 ### On a pull request, `version` may not pin backward
 
-The floor above is about flag compatibility, so it admits everything at or above
-1.7.0 -- it is not the control for which scanner judges a pull request. On a
-same-repo `pull_request` event GitHub runs the workflow file from the head, so
-`version:` is written by the pull request being judged. Before 1.8.0 shipped,
-exactly one published version cleared the floor, so nothing could be chosen;
-now that a 1.8.0 scanner exists with new rules, `version: 1.7.0` still clears
-the flag floor but is refused by the check below, so a pull request cannot pin
+The floor above is about compatibility, so it admits everything at or above its
+own number -- it is not the control for which scanner judges a pull request. On
+a same-repo `pull_request` event GitHub runs the workflow file from the head, so
+`version:` is written by the pull request being judged. At this tag the floor
+and the scanner the tag ships are both 1.16.0, so no published version sits
+between them and nothing older can be chosen. They come apart with the next
+release that moves the scanner and leaves the floor, as they did from 1.8.0
+through 1.15.5 over a floor of 1.7.0: an older version then still clears the
+flag floor but is refused by the check below, so a pull request cannot pin
 back to it and be judged by the older rules it picked for itself. That would
 have read like version management in a diff, which is what makes it worse than
 deleting the step outright.
@@ -179,7 +190,7 @@ branch protection with required review on `.github/workflows/**`. See
 **On a pull-request run every control input comes from the base ref, and the
 head tree is what gets scanned.** `.vault-guard.json`,
 `.vault-guard.local.json` and `.vault-guard.baseline.json` are read from the
-base with `git show`; a version of them that the pull request changed is
+base commit with git; a version of them that the pull request changed is
 reported as a proposal and is not applied. Without this a pull request could
 turn the scanner off in the same commit that carried the secret.
 
@@ -188,6 +199,34 @@ set only there. The ref reaches the CLI through the step's `env` block and a
 bash array, never by substituting a `${{ }}` expression into a `run` body:
 expressions are textual substitution performed before the shell parses the
 script, which is how a crafted branch name would become a command.
+
+**What `auto` passes is a commit id, not a branch name.** On `pull_request`,
+when the commit checked out is the merge GitHub built, the base is the commit
+it merged the pull request onto. In every other case (a checkout of the head
+commit, `pull_request_target`) it is the base commit the event names. It is
+never taken from a branch in the checkout: when a workflow checks out a fork,
+`origin` is the fork. The log shows the branch name beside the commit. An
+explicit `trust-base` ref is only as good as the remote it was fetched from.
+
+**The pull request has to be what is checked out.** On `pull_request_target` the
+default checkout is the base branch, and a scan of that says nothing about the
+change, so the step exits 2. The same goes for `ref: main`, and for a run with an explicit
+`trust-base`. The `path` input may
+not go through a symlink in the checkout or lead into a submodule either. A
+second checkout is fine: with the base at the root of the workspace and the pull
+request in `pr`, set `path: pr`.
+
+**Retargeting a pull request does not run the check again.** GitHub starts a
+`pull_request` workflow on a change of base branch only when its `types` list
+`edited`. Add it if branches of yours have different rules:
+`types: [opened, synchronize, reopened, edited]`.
+
+The base branch can move after that commit. If `.vault-guard.json`,
+`.vault-guard.local.json` or `.vault-guard.baseline.json`, in the scan path's
+directory or one above it, differs between that commit and the base branch in the
+checkout, the step exits 2 and says to update the branch. **An open pull request therefore goes red when the rules on its base
+branch change, until it is updated.** Other changes on the base branch do not
+affect it.
 
 **There is no `trust-base` value that turns pull-request mode off**, and that is
 a decision rather than an omission. On a same-repo `pull_request` event GitHub
