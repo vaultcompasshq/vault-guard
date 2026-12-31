@@ -1,4 +1,5 @@
 import { validateRegexSafety, validateRegexLength, REGEX_MAX_LENGTH } from '../utils/regex-safety';
+import { getBuiltinPatternDocEntries } from '../scanners/secret-scanner';
 
 // ---------------------------------------------------------------------------
 // Smoke test: every built-in pattern must pass the heuristic.
@@ -7,52 +8,20 @@ import { validateRegexSafety, validateRegexLength, REGEX_MAX_LENGTH } from '../u
 // ---------------------------------------------------------------------------
 
 describe('validateRegexSafety -- built-in pattern smoke test', () => {
-  // These are the exact regex sources from BUILTIN_PATTERNS in secret-scanner.ts.
-  // If a pattern changes there, update it here too (and check it still passes).
-  const builtinSources = [
-    /sk-ant-[a-zA-Z0-9_-]{20,}/g,
-    /sk-[a-zA-Z0-9]{48}/g,
-    /sk-proj-[a-zA-Z0-9_-]{48,}/g,
-    /hf_[a-zA-Z0-9]{34,}/g,
-    /r8_[a-zA-Z0-9]{32}/g,
-    /sk_live_[a-zA-Z0-9]{24,}/g,
-    /sk_test_[a-zA-Z0-9]{24,}/g,
-    /access_token\$production\$[a-zA-Z0-9]{20,}/g,
-    /AKIA[0-9A-Z]{16}/g,
-    /(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY)\s*[=:]\s*["']?([a-zA-Z0-9/+]{40})/gi,
-    /"type":\s*"service_account"/g,
-    /AIza[a-zA-Z0-9_-]{35}/g,
-    /[0-9]+-[a-zA-Z0-9_]{32}\.apps\.googleusercontent\.com/g,
-    /DefaultEndpointsProtocol=https;AccountName=[^;]+;AccountKey=[A-Za-z0-9+/=]{20,}/g,
-    /postgres(?:ql)?:\/\/[^:@\s]+:[^@\s]+@[^:\s/]+(?::\d+)?\/\S+/g,
-    /mysql:\/\/[^:@\s]+:[^@\s]+@[^:\s/]+(?::\d+)?\/\S+/g,
-    /mongodb(?:\+srv)?:\/\/[^:@\s]+:[^@\s]+@[^:\s/]+(?::\d+)?/g,
-    /rediss?:\/\/[^:@\s]+:[^@\s]+@[^:\s/]+(?::\d+)/g,
-    /gh[pousor]_[a-zA-Z0-9]{36}/g,
-    /github_pat_[a-zA-Z0-9_]{82}/g,
-    /glpat-[a-zA-Z0-9_-]{20}/g,
-    /BBDC-[a-zA-Z0-9_-]{40}/g,
-    /hooks\.slack\.com\/services\/[A-Z0-9]{9,}\/[A-Z0-9]{9,}\/[a-zA-Z0-9]{20,}/g,
-    /xox[baprs]-[a-zA-Z0-9-]{10,}/g,
-    /discord\.com\/api\/webhooks\/[0-9]{17,20}\/[a-zA-Z0-9_-]{60,}/g,
-    /SG\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{43}/g,
-    /re_[a-zA-Z0-9]{32,}/g,
-    /key-[a-zA-Z0-9]{32}/g,
-    /npm_[a-zA-Z0-9]{36}/g,
-    /NRAK-[a-zA-Z0-9]{26}/g,
-    /shp(?:ss|at|ca)_[a-zA-Z0-9]{32}/g,
-    /-----BEGIN [A-Z ]+ PRIVATE KEY-----/g,
-    /eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/g,
-    /Bearer [a-zA-Z0-9_-]{20,}/g,
-    /api[_-]?key["']?\s*[:=]\s*["']?([a-zA-Z0-9_-]{20,})/gi,
-    /secret["']?\s*[:=]\s*["']?([a-zA-Z0-9_-]{20,})/gi,
-    /password["']?\s*[:=]\s*["']([a-zA-Z0-9_\-!@#$%^&*]{12,})/gi,
-  ].map(r => r.source);
+  // Read from the scanner's own table, both patterns of a rule that has two, so
+  // a rule that changes or is added is covered without touching this file.
+  const builtinSources: Array<[string, string]> = getBuiltinPatternDocEntries().flatMap(e => [
+    [e.id, e.regexSource] as [string, string],
+    ...(e.typedRegexSource !== undefined ? [[`${e.id} (typed)`, e.typedRegexSource] as [string, string]] : []),
+  ]);
 
-  for (const src of builtinSources) {
-    it(`accepts: ${src.slice(0, 60)}${src.length > 60 ? '…' : ''}`, () => {
-      const result = validateRegexSafety(src);
-      expect(result.ok).toBe(true);
+  it('covers the whole table', () => {
+    expect(builtinSources.length).toBeGreaterThan(50);
+  });
+
+  for (const [label, src] of builtinSources) {
+    it(`accepts: ${label}`, () => {
+      expect(validateRegexSafety(src)).toEqual({ ok: true });
     });
   }
 });

@@ -165,7 +165,7 @@ export interface JsonRunMetadata {
    * every surface states the same number, zero included.
    */
   demoted_matches?: number;
-  /** {@link demoted_matches} by reason, both keys always present. */
+  /** {@link demoted_matches} by reason, every key always present. */
   demoted_by_reason?: Record<DemotionReason, number>;
   /** Groups formed (presentation only; every member is still a match). */
   match_groups?: number;
@@ -311,7 +311,7 @@ export function contentRunCounts(
   results: FileScanResult[],
   groups: FormedGroups,
 ): Required<Pick<JsonRunMetadata, 'demoted_matches' | 'demoted_by_reason' | 'match_groups' | 'grouped_matches'>> {
-  const byReason: Record<DemotionReason, number> = { 'data-uri-binary-payload': 0, 'base64-binary-run': 0 };
+  const byReason: Record<DemotionReason, number> = { 'data-uri-binary-payload': 0, 'base64-binary-run': 0, 'placeholder-phrase': 0 };
   let demoted = 0;
   for (const r of results) {
     for (const m of r.matches) {
@@ -348,6 +348,7 @@ function articleForFormat(name: string): string {
  * by the text output and the VS Code extension.
  */
 export function demotionText(d: ContentDemotion): string {
+  if (d.reason === 'placeholder-phrase') return `demoted from ${d.from}: the value reads as a placeholder phrase`;
   const format = d.format.replace(/^\./, '');
   const what = `${articleForFormat(format)} ${format} ${d.family}`;
   const where =

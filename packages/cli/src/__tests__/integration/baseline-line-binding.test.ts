@@ -61,6 +61,14 @@ const CASES: RuleCase[] = [
     changed: `export const api_key = "${KEY_HEAD}+otherTail";`,
     whole: `export const api_key = "${KEY_HEAD}";`,
   },
+  {
+    // An assignment with a type in it, read by the rule's second pattern.
+    rule: 'api-key-generic',
+    file: 'src/typed-key.ts',
+    first: `export const apiKey: string = "${KEY_HEAD}+firstTail";`,
+    changed: `export const apiKey: string = "${KEY_HEAD}+otherTail";`,
+    whole: `export const apiKey: string = "${KEY_HEAD}";`,
+  },
 ];
 
 const BASELINE = '.vault-guard.baseline.json';
@@ -155,7 +163,7 @@ it('a baseline file with no entries list still applies, and the run says it neve
   expect(notice?.ctx).toMatchObject({ path: BASELINE, legacy_format: 'positional', matches: 1 });
 }, 180_000);
 
-describe.each(CASES)('baseline line binding: $rule', c => {
+describe.each(CASES)('baseline line binding: $rule in $file', c => {
   it('the writer records a line_digest and never the line or the value', () => {
     const dir = track(baselined(c, c.first));
     const doc = readBaseline(dir);

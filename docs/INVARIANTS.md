@@ -318,10 +318,10 @@ accepted whatever its rules turn out to be.
 
 Four properties, each load-bearing:
 
-- `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold the same
-  number today (both are 1.16.0 in `action.yml`, as both were 1.7.0 when this
-  entry was written; from 1.8.0 through 1.15.5 the tag scanner was ahead of a
-  floor of 1.7.0, and the claim that they stay equal is false) and mean
+- `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold different
+  numbers today (`VG_MIN` is 1.16.0 and `VG_TAG_SCANNER` is 1.17.0 in
+  `action.yml`; both were 1.7.0 when this entry was written and both were 1.16.0
+  at 1.16.0, and the claim that they stay equal is false) and mean
   different things: the floor is the oldest scanner this tag can be run with,
   this is the tested scanner the tag ships. One constant serving both is how
   raising one silently raises the other.
@@ -373,11 +373,11 @@ else.
   safety: a push to an UNPROTECTED feature branch runs that branch's own
   workflow file, written by the same author, with `GITHUB_BASE_REF` empty, so it
   is as author-controlled as a pull request and the rule does not cover it.
-- It costs consumers something now. The tag scanner is 1.16.0 and older
-  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3, 1.15.4 or 1.15.5 is refused on
+- It costs consumers something now. The tag scanner is 1.17.0 and older
+  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3, 1.15.4, 1.15.5 or 1.16.0 is refused on
   every pull request (and, per the fork bullet above, on forks too). With the
-  flag floor at 1.16.0 as well, each of them is refused on every other event
-  too, by the floor and with its message. The entry once said it cost nothing;
+  flag floor at 1.16.0, each of them but 1.16.0 itself is refused on every other
+  event too, by the floor and with its message. The entry once said it cost nothing;
   that stopped being true when 1.8.0 shipped.
 
 **Enforced by:** the `pinning the scanner backward on a pull request` cases in
@@ -385,12 +385,12 @@ else.
 with the tag-scanner constant advanced one minor version and assert the
 replacement matched, so deleting the constant turns them red; that advanced
 copy is a synthetic future, not the file as shipped. The unmodified file is
-covered by the case `refuses every published scanner older than the one this
-tag ships, on a push and on a pull request, against the file as shipped`, which
-runs 1.7.0 through 1.15.5 on both events. The two floors are one number today,
-so the flag floor answers for every one of them, no published version lands
-between the two, and the pull-request comparison itself is exercised on the
-advanced copies only. The shipped tag scanner's patch is 0, so the
+covered by two cases. `refuses every published scanner below the flag floor, on
+a push and on a pull request, against the file as shipped` runs 1.7.0 through
+1.15.5 on both events, and the flag floor answers for every one of them.
+`refuses a 1.16.0 pin on a pull request and takes it on a push, against the file
+as shipped` pins today's real gap between the two floors: 1.16.0 is the one
+published version in it. The shipped tag scanner's patch is 0, so the
 same-minor-lower-patch arm has no published version to refuse; the case
 `refuses a pull request pinned to a lower patch at the same major.minor` drives
 it on a copy with the patch constant raised by 2, asserting the replacement
@@ -1530,6 +1530,96 @@ MEDIA_TYPE_ROWS`), `content-demotion.test.ts` (`demotion in scanContent`,
 demoted`, `U13: run starts are found by one lazy linear sweep per copy`) and
 `merge-copies.test.ts` (`U14: mergeCopies keeps the higher-severity copy`).
 
+## A reported value that says it is not a credential is lowered, not dropped, and only by a closed list
+
+The rule (issue 230): a match of the built-in `api-key-generic` or
+`secret-generic` is lowered to low, with a demotion record (from, reason
+`placeholder-phrase`), only when all of these hold.
+
+- Its value, split on `-` and `_`, holds one of `PLACEHOLDER_PHRASES` as
+  consecutive whole words. Each phrase names a credential and denies it (`not a
+  credential`, `api key not needed`, `this key is not needed`). A word of a
+  phrase never matches inside a longer word.
+- At most three words stand beside the phrase, of at most 24 letters together.
+- Everything in the value is a word: ASCII letters with at most a leading
+  capital, under 20 letters, with a vowel (`y` counts) and no run of five
+  consonants; a single letter is `a` or `i`. The value is at most 120
+  characters. One digit, one capital inside a word, a value all in capitals, or
+  any other character, and the finding keeps its severity whatever phrase is
+  there. Camel case is not split.
+- The assignment stands alone on its line. The two rules capture letters,
+  digits, `-` and `_`, so a longer value is read in part; a part that denies
+  being a credential says nothing about the rest. Key and value are on one line.
+  A quoted value closes with its own quote. After the value the line holds only
+  whitespace and `,` `;` `)` `]` `}`: no comment, no second field, no operator.
+  The next line that is not blank or a line comment does not start with a
+  string, a prefixed string, `/*` or one of `+ . & | \ % ? < ^ , ;`, is not
+  indented deeper than the key's line or with other whitespace, and does not
+  start with `-` at its indentation. The line before that is not blank or a line
+  comment does not end in one of `\ + - * / % & | ^ < > = ? . ~ !`. At most 20
+  blank and comment lines are passed over on either side, and a comment line
+  passed over above does not end in a backslash. That is the whole check on the
+  lines around the value. Known gap: an expression that goes on in another way
+  is not seen, so a next line starting with a closing bracket (`) + "..."`) or a
+  word operator (`or "..."`), no deeper than the key's line, does not keep the
+  severity.
+
+It is a demotion like the one above: the rule id, the position and every
+fingerprint are unchanged, the finding stays in the text, JSON and SARIF with
+the reason, `run.demoted_by_reason` counts it, `--fail-on low` blocks on it, and
+the baseline writer treats it as a demoted match. A `critical` from
+`severity_overrides` is lowered the same way. A finding of either rule's second
+pattern, for an assignment that carries a type (`const API_KEY: &str = "..."`),
+is lowered under the same conditions.
+
+It is asked only about a match the scan would report, after every check that
+drops one, and changes none of those. The standard placeholder marker
+`not-a-real` therefore still drops the four phrases that begin with `not a real`
+when they are joined by hyphens: no finding, only `run.placeholder_skips` (or no
+count, under the entropy threshold). Joined by underscores they are reported at
+low. An unquoted value joined by underscores only, with no
+single-letter word, can be dropped as a code identifier, with no count.
+
+The look around a value costs linear time in the file: the walk after the value
+stops at the first character that is not closing punctuation, and the lines
+around are read only for the last value of a line.
+
+No other rule is lowered by it:
+not `password-in-code`, not `bearer-token`, no provider-format rule, and not a
+rule from `extra_patterns` that takes one of the two ids. No config key, flag,
+path or file in the tree turns it on, off or wider, so a pull request cannot
+either; the list changes only in the source, with the test that holds it.
+
+Why phrases and not words: a passphrase a person picks is also a row of ordinary
+words and holds `not`, `no`, `never` or `blank`, and the everyday words key and
+token, as readily as a placeholder does. "Three or more English words", with or
+without a negating word, lowers `Correct-Horse-Battery-Staple` or
+`no-place-like-home-dorothy`; those have to keep blocking.
+
+What stays a false block, on purpose: a descriptive value with no listed phrase
+(`weekday-lookup-salt-phrase`, `value-is-injected-at-runtime`), a denial that
+does not name a credential (`leave-empty-for-anonymous-access`,
+`not-needed-in-this-job`) or that names a bare key or token
+(`no-key-required-for-local-models`), a listed phrase in a value with a digit or
+with more than three other words, and a value that does not stand alone: one with
+a comment after it, or a JSON field with another field on the next line. An
+inline directive or a baseline entry is the answer for those.
+
+Boundary: the checks are of shape, not of meaning. A value that holds a listed
+phrase, meets the word, count and letter limits above and stands alone on its
+line is reported at low whatever its other words are, a passphrase or made-up
+words included.
+
+Enforced by: `packages/core/src/utils/placeholder-phrase.ts`
+(`readsAsPlaceholderPhrase`, `standsAloneOnItsLine`) and `placeholderPhraseDemotion` in
+secret-scanner.ts. Tests: core `placeholder-phrase.test.ts` (`holds exactly these
+phrases, so a change to it has to change this test`, `real-shaped and
+human-chosen values keep high and carry no record`, `never, whatever phrase it
+holds`, `the value has to stand alone on its line`, `a value that an earlier
+check drops stays dropped`, `the look around the value costs linear time`, `only
+api-key-generic and secret-generic`, `nothing leaves the report`) and the CLI
+file of the same name.
+
 ## Grouping is presentation: every member is a finding
 
 The rule: five or more reported matches of one rule in one copy, in the same
@@ -2514,7 +2604,9 @@ did not cover is reported, and the run says so in text and as the diagnostic
 `baseline.entry_not_applied`. The writer never writes a value-bearing entry
 without the digest: past the derivation cap it writes nothing and exits 2. The
 digest is slow for the reason the content fingerprint is, and the inner hash
-never leaves the process.
+never leaves the process. A finding of a second pattern, for an assignment that
+carries a type, is bound to its line in the same way, and to both lines when its
+value starts on the next one (`typed-assignment-baseline.test.ts`).
 
 Two copies of a file (blob and disk, or two conflict stages) with equal matched
 text are still one finding, paired on equal lines first. When their lines

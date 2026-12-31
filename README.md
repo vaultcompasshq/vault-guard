@@ -83,7 +83,7 @@ Add to your MCP config (`~/.cursor/mcp.json`, `claude_desktop_config.json`, etc.
 The form above installs the latest version each time the editor starts. To pin one, use the same config with the version in the package argument:
 
 ```json
-      "args": ["-y", "@vaultcompass/vault-guard-mcp@1.16.0"]
+      "args": ["-y", "@vaultcompass/vault-guard-mcp@1.17.0"]
 ```
 
 vault-guard exposes `scan_text`, `scan_file`, and `scan_workspace` tools. Your AI agent can call them before applying any edit that touches secrets.
@@ -337,6 +337,13 @@ cell, in a plaintext `data:` URI, at the end of a payload, or in a payload
 that decodes to text keeps its full severity. `--fail-on low` blocks on
 these too.
 
+The other downgrade made on content is for `api-key-generic` and
+`secret-generic` only: a value that says in listed words that it is not a
+credential (`stated-openly-not-a-credential`) and stands alone on its line is
+reported at `low`, with the reason. A value with `not-a-real` in it, written
+with hyphens, is not reported at all: that is one of the placeholder markers
+behind `run.placeholder_skips`. `docs/RULES.md` has the conditions.
+
 Many matches of one rule in one column of a delimited data file, or on very
 long lines, are printed as one grouped line with a count. They are still
 separate findings in JSON and SARIF, each counts toward `blocking_matches`,
@@ -473,8 +480,8 @@ event, so a workflow that sets an older one has to remove the input or raise
 it.
 
 **The Action tag and the scanner version are separate numbers, and they do not
-have to match.** `vaultcompasshq/vault-guard@v1.16.0` installs
-`@vaultcompass/vault-guard@1.16.0`. This is a package release, so the two move
+have to match.** `vaultcompasshq/vault-guard@v1.17.0` installs
+`@vaultcompass/vault-guard@1.17.0`. This is a package release, so the two move
 together. They are still allowed to come apart: `vaultcompasshq/vault-guard@v1.7.4`
 installed `@vaultcompass/vault-guard@1.7.0`, because that release changed the
 Action and nothing in the scanner, so there was no new scanner to publish. Read
@@ -968,12 +975,17 @@ what was scanned", not "nothing there".
 **Fields added in 1.12.0**, all additive, and the four `run` counts always
 present, zero included:
 
-- `run.demoted_matches` and `run.demoted_by_reason` (`data-uri-binary-payload`
-  and `base64-binary-run`, both keys present): matches lowered to `low` because
-  they sit inside encoded media. Each such match carries a `demotion` record
-  (`from`, `reason`, `family`, `format`, `media_type` for a `data:` URI, and
-  `run_length`); its `severity` is already the demoted one, so the gate and
-  `blocking_matches` read it as they read any other.
+- `run.demoted_matches` and `run.demoted_by_reason` (`data-uri-binary-payload`,
+  `base64-binary-run` and `placeholder-phrase`, all three keys always present;
+  1.15.x and earlier write the first two only): matches lowered to `low`
+  because of their content. Each carries a `demotion` record; its `severity` is
+  already the demoted one, so the gate and `blocking_matches` read it as they
+  read any other. The first two reasons are for a match inside encoded media,
+  and the record has `from`, `reason`, `family`, `format`, `media_type` for a
+  `data:` URI, and `run_length`. `placeholder-phrase` is for an
+  `api-key-generic` or `secret-generic` value that says in words that it is not
+  a credential (see `docs/RULES.md`), and the record has `from` and `reason`
+  only.
 - `run.match_groups` and `run.grouped_matches`: groups formed in data files,
   and the matches in them. A member keeps its own entry in `results[].matches[]`
   and gains `group_id`; the file gains `results[].groups`. Grouping is

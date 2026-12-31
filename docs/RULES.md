@@ -24,6 +24,23 @@ Unlike the entropy gate this one applies to vendor-anchored patterns too, which 
 
 That safety argument holds only for machine-issued credentials. For anything a person types, a run is a WEAK secret rather than a fake one, and suppressing it destroys the finding instead of demoting it. Rules whose value is human-chosen are therefore exempt from this check and are gated by entropy alone: `password-in-code`, and the four connection-string rules (`postgresql-url`, `mysql-url`, `mongodb-url`, `redis-url`), whose secret is the password component of the DSN. `password-in-code` matters most here, because its minimum capture is 12 characters, the same as this check's minimum value length, so an ordinary weak password sat exactly on the boundary.
 
+## Values that say they are not a credential
+
+A finding of `api-key-generic` or `secret-generic` is reported at `low` instead of its own severity when its value says in words that it is not a credential and the conditions below hold, for example `leave-blank-this-key-is-not-needed` or `stated-openly-not-a-credential`. A finding lowered this way stays in every report, with a `demotion` record whose reason is `placeholder-phrase`. The phrases are a closed list, `PLACEHOLDER_PHRASES` in `packages/core/src/utils/placeholder-phrase.ts` (`not a credential`, `not an api key`, `api key not needed`, `this key is not needed` and the like), and nothing in a repository changes it. A severity of `critical` or `medium` set for one of the two rules in `severity_overrides` is lowered to `low` as well, so `--fail-on low` (or `"fail_on": "low"`) is the way to block on these values.
+
+This applies only to a match the rule would otherwise report. A value that an earlier check drops is still dropped, with no finding at any severity:
+
+- `not-a-real`, joined by hyphens and in any case, is a placeholder marker (`STANDARD_MARKERS` in `packages/core/src/utils/placeholder.ts`). So the four phrases that begin with `not a real` (credential, key, token, api key) are not reported in hyphen form: `not-a-real-key-published-by-me` only adds one to `run.placeholder_skips`. Joined by underscores, in quotes or not, `not_a_real_key_published_by_me` is reported at `low`. The other 17 phrases are not markers in either form.
+- A value that holds a marker in its other words (`demo`, `test`, `sample` and the rest of `AGGRESSIVE_MARKERS` and `STANDARD_MARKERS`) is a placeholder skip too.
+- A value that is not in quotes and is joined by underscores only can read as the name of a variable: `API_KEY=no_api_key_needed_published_by_me` is not reported and not counted. A single letter in it, as in `not_a_credential_published_by_me`, prevents that reading.
+- A value below the entropy threshold is not reported and not counted.
+
+Beside the phrase the value may hold at most three other words, of at most 24 letters together. Every word, split on `-` and `_`, is ASCII letters with at most a leading capital, under 20 of them, with a vowel (`y` counts) and no run of five consonants; a single letter has to be `a` or `i`. A digit, a capital inside a word or any other character keeps the severity. These are checks of shape, not of meaning: a value that meets all of them is lowered whatever its other words are. A value with no listed phrase keeps its severity even when it is only ordinary words, because a passphrase a person picks looks the same.
+
+The assignment also has to stand alone, or the severity is kept. Key and value are on one line; after the value (and its closing quote) the line holds only whitespace and the characters `,` `;` `)` `]` `}`, so no comment and no second field; the next line that is not blank or a line comment does not start with a string (a prefixed one included), `/*` or one of `+ . & | \ % ? < ^ , ;`, is not indented deeper than the line of the key or with other whitespace, and does not start with `-` at its indentation; and the line before, blank and comment lines aside, does not end in one of `\ + - * / % & | ^ < > = ? . ~ !`. At most 20 blank and comment lines are passed over on either side, and a comment line passed over above may not end in a backslash. A field of a JSON object with another field on the next line is therefore not lowered, because that line starts with a string.
+
+These are the only checks on the lines around the value. A next line that goes on with the expression in another way is not seen: when it starts with a closing bracket (`) + "..."`), or with a word (`or "..."`), and is not indented deeper than the key, the value is lowered.
+
 ## Connection strings that are not reported
 
 The four connection-string rules skip a URL that looks like a sample rather than a deployment. `packages/core/src/utils/placeholder.ts` holds two marker lists, and they apply to different parts of the URL:
@@ -124,3 +141,20 @@ A false positive the rules accept: because a password may hold a single quote, a
 | `api-key-generic` | high | 3.5 | `gi` | `api[_-]?key["']?\\s*[:=]\\s*["']?([a-zA-Z0-9_-]{20,})` |
 | `secret-generic` | high | 3.5 | `gi` | `secret["']?\\s*[:=]\\s*["']?([a-zA-Z0-9_-]{20,})` |
 | `password-in-code` | high | 3.2 | `gi` | `(?<![a-zA-Z0-9_-])password["']?\\s*[:=]\\s*["']([a-zA-Z0-9_\\-!@#$%^&*]{12,})` |
+
+## Typed assignments
+
+The rules below also read an assignment with a type written between the name and the value, such as `const API_KEY: &str = "..."` or `var apiKey string = "..."`. Each has a second pattern for it, with the same flags, severity, entropy gate and value filters as its row above. The name, the type and the equals sign have to be on one line; the value is on that line, or on the next one if that line starts with its quote and no colon follows the closing one. The type may be at most 40 characters with no comma, colon, semicolon, parenthesis, brace, equals sign or double quote in it; a single quote counts only as the start of a Rust lifetime (`&'static str`).
+
+A match of a second pattern is reported only where it overlaps no finding of any first pattern, so it adds findings and never moves, replaces or groups one. It is also dropped where the same rule's first pattern matched its value, so a value that a filter declined there is not judged a second time. A finding from a second pattern is listed on its own and never joins a display group. A baseline entry for it is bound to its source line like an entry for any other rule that matches a value, and to both lines when the value starts on the next one. An `api-key-generic` or `secret-generic` finding from a second pattern is lowered to `low` under the conditions in "Values that say they are not a credential" above.
+
+| ID | Regex source |
+| --- | --- |
+| `mistral` | `(?:mistral_api_key\|MISTRAL_API_KEY)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9]{32})` |
+| `together-ai` | `(?:together_api_key\|TOGETHER_API_KEY)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-f0-9]{64})` |
+| `deepseek` | `(?:deepseek_api_key\|DEEPSEEK_API_KEY)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?(sk-[a-f0-9]{32})` |
+| `aws-secret-context` | `(?:aws_secret_access_key\|AWS_SECRET_ACCESS_KEY)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9/+]{40})` |
+| `cloudflare-token` | `(?:cloudflare_api_token\|CLOUDFLARE_API_TOKEN)[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9_-]{40})` |
+| `api-key-generic` | `api[_-]?key["']?[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9_-]{20,})` |
+| `secret-generic` | `secret["']?[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']?([a-zA-Z0-9_-]{20,})` |
+| `password-in-code` | `(?<![a-zA-Z0-9_-])password["']?[ \\t]*(?:[?!]?:(?:[\\w&<>\\[\\]\|?. \\t]\|(?<=[&<])'(?=[A-Za-z_]\\w{0,30}[ \\t>\\[])){0,40}=\|(?<=[ \\t])string[ \\t]*=)[ \\t]*(?:\\r?\\n[ \\t]*(?=["'](?![^"'\\n]{1,253}["'][ \\t]*:)))?["']([a-zA-Z0-9_\\-!@#$%^&*]{12,})` |

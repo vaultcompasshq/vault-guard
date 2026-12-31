@@ -9,7 +9,7 @@ inputs:
   version:
     description: |
       The exact version of `@vaultcompass/vault-guard` to install, such as
-      `1.16.0`. Validated against
+      `1.17.0`. Validated against
       `^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`, and the default is
       the SCANNER version this action tag shipped with, which is not always the
       same number as the tag: an action-only release moves the tag and leaves
@@ -42,7 +42,7 @@ inputs:
       request is not the place to widen a pattern for the convenience of
       testing one.
     required: false
-    default: 1.16.0
+    default: 1.17.0
   path:
     description: |
       Path to scan, relative to the workspace root. Must be 1..256 characters
@@ -272,12 +272,12 @@ runs:
         # file from the HEAD, so the `version:` input is written by the pull
         # request being judged. The floor above admits anything at or above
         # its own number, and that number moves only when this tag needs
-        # something newer from the scanner. While the two are equal, as at
-        # 1.7.0 and again at 1.16.0, the floor shuts this by coincidence rather
-        # than by design. Once the tag ships a scanner ahead of the floor (it
-        # shipped 1.8.0 through 1.15.5 over a floor of 1.7.0), a pull request
-        # pins the older version, clears that floor, and is judged by the
-        # older rule set it chose for itself.
+        # something newer from the scanner. While the two were equal, at 1.7.0
+        # and again at 1.16.0, the floor shut this by coincidence rather than
+        # by design. Once the tag ships a scanner ahead of the floor (1.8.0
+        # through 1.15.5 over a floor of 1.7.0, and 1.17.0 over 1.16.0 now), a
+        # pull request pins the older version, clears that floor, and is
+        # judged by the older rule set it chose for itself.
         #
         # This is the same class of hole as `trust-base: off`, refused by name a
         # few lines below for exactly this reason. The difference is what a
@@ -293,9 +293,9 @@ runs:
         # event where the workflow file is written by the side under judgment,
         # is refused.
         #
-        # A SEPARATE CONSTANT FROM VG_MIN_*. They are the same number at
-        # 1.16.0, as they were at 1.7.0, and they come apart again with the
-        # next release that moves the tag scanner and leaves the floor. They
+        # A SEPARATE CONSTANT FROM VG_MIN_*. They were the same number at
+        # 1.7.0 and at 1.16.0, and they come apart with each release that
+        # moves the tag scanner and leaves the floor, as 1.17.0 does. They
         # mean different things. VG_MIN_* is COMPATIBILITY: the oldest scanner
         # this tag can be run with, raised in the commit that starts passing a
         # newer flag or relying on a newer check. VG_TAG_SCANNER is THE TESTED
@@ -321,7 +321,7 @@ runs:
         # file to end in a 40-character sha, and it cannot tell prose from a
         # step.)
         VG_TAG_SCANNER_MAJOR=1
-        VG_TAG_SCANNER_MINOR=16
+        VG_TAG_SCANNER_MINOR=17
         VG_TAG_SCANNER_PATCH=0
         VG_TAG_SCANNER="${VG_TAG_SCANNER_MAJOR}.${VG_TAG_SCANNER_MINOR}.${VG_TAG_SCANNER_PATCH}"
 

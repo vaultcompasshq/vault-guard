@@ -118,14 +118,14 @@ describe('JSON and SARIF fields', () => {
     const doc = JSON.parse(formatJson([], { cwd: ROOT, run }));
     expect(doc.run).toMatchObject({
       demoted_matches: 0,
-      demoted_by_reason: { 'data-uri-binary-payload': 0, 'base64-binary-run': 0 },
+      demoted_by_reason: { 'data-uri-binary-payload': 0, 'base64-binary-run': 0, 'placeholder-phrase': 0 },
       match_groups: 0,
       grouped_matches: 0,
     });
     const sarif = JSON.parse(formatSarif([], { cwd: ROOT, run }));
     expect(sarif.runs[0].properties.vault_guard_run).toMatchObject({
       demoted_matches: 0,
-      demoted_by_reason: { 'data-uri-binary-payload': 0, 'base64-binary-run': 0 },
+      demoted_by_reason: { 'data-uri-binary-payload': 0, 'base64-binary-run': 0, 'placeholder-phrase': 0 },
       match_groups: 0,
       grouped_matches: 0,
     });
@@ -142,7 +142,7 @@ describe('JSON and SARIF fields', () => {
     expect(doc.results[1].matches[0].group_id).toBeUndefined();
     expect(doc.run).toMatchObject({
       demoted_matches: 1,
-      demoted_by_reason: { 'data-uri-binary-payload': 1, 'base64-binary-run': 0 },
+      demoted_by_reason: { 'data-uri-binary-payload': 1, 'base64-binary-run': 0, 'placeholder-phrase': 0 },
       match_groups: 1,
       grouped_matches: 5,
     });
@@ -164,7 +164,7 @@ describe('JSON and SARIF fields', () => {
     const c = contentRunCounts(results(), formGroups(results(), { contentRoot: ROOT }));
     expect(c).toEqual({
       demoted_matches: 1,
-      demoted_by_reason: { 'data-uri-binary-payload': 1, 'base64-binary-run': 0 },
+      demoted_by_reason: { 'data-uri-binary-payload': 1, 'base64-binary-run': 0, 'placeholder-phrase': 0 },
       match_groups: 1,
       grouped_matches: 5,
     });

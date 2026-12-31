@@ -7,9 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+## [1.17.0] - 2026-12-30
 
-- Scans are faster on files with very long lines and on large Python and documentation files. Findings, severities and exit codes are unchanged.
+A minor release. It changes what two sets of rules report, and one of the
+changes can turn a green run red. Eight rules that find a key by its name now
+also read an assignment that carries a type, such as
+`const API_KEY: &str = "..."`, so a scan after upgrading may report constants it
+did not report before. In the other direction, a value that says in words that it
+is not a credential is reported at `low` under `api-key-generic` and
+`secret-generic` instead of `high`; it stays in every report, with a new
+`demotion` reason, and `run.demoted_by_reason` gains a key. No command, flag or
+config key changes. On a pull request the Action refuses a `version` input below
+1.17.0, the scanner this tag ships; the oldest scanner it runs on any other event
+is still 1.16.0.
+
+### Changed
+
+- A value that says in words that it is not a credential no longer blocks under `api-key-generic` or `secret-generic`, within the limits below (issue 230). `REPORT_API_KEY: leave-blank-this-key-is-not-needed` and `apiKey: "stated-openly-not-a-credential"` were reported at `high`; they are now reported at `low`, with a `demotion` record (`from`, and the new `reason` `placeholder-phrase`) and the reason on the text line. A lowered finding stays in the text, JSON and SARIF with the same rule id and fingerprints, and `--fail-on low` blocks on it; a severity raised in `severity_overrides` is lowered too. What was dropped before is still dropped: `not-a-real` with hyphens is an existing placeholder marker, so the four listed phrases that begin with `not a real` give no finding in hyphen form (`run.placeholder_skips` counts those over the entropy threshold), and are reported at `low` when written with underscores. The value has to hold one of a closed list of 21 phrases (`not a credential`, `not an api key`, `api key not needed`, `this key is not needed` and the like) as whole words, with at most three other words beside it, of at most 24 letters together. Every word is letters only, with at most a leading capital, under 20 letters, and has the shape of a word (a vowel, no run of five consonants, a single letter only if it is `a` or `i`). A value that meets all of this is lowered whatever its other words are. The assignment also has to stand alone: after the value its line holds only whitespace and `,` `;` `)` `]` `}`, and the lines before and after it pass the checks for a continued value listed in `docs/RULES.md`. So a value with a comment or another field after it on its line, or in a JSON object with another field on the next line, still blocks. A value that is only a row of ordinary words with no listed phrase still blocks, because a passphrase looks the same, so the issue's third example, `weekday-lookup-salt-phrase`, still blocks. No other rule changes, and no config key, flag or file in the repository turns this on, off or wider. `run.demoted_by_reason` gains the key `placeholder-phrase`, present on every run. In `@vaultcompass/vault-guard-core` the type `ContentDemotion` is now a union on `reason`; `family`, `format` and `run_length` are set only on the two encoded-media reasons.
+- The rules that find a key by its name (`api-key-generic`, `secret-generic`, `password-in-code`, `aws-secret-context`, `mistral`, `together-ai`, `deepseek` and `cloudflare-token`) now also read assignments that carry a type, in the common typed languages. The name, the type and the `=` have to be on one line; a quoted value may start on the next. The accepted forms are in `docs/RULES.md`. This only adds findings: one that was reported before is reported at the same place with the same match text, so its baseline entry still applies. **A scan after upgrading may report typed constants that were not reported before.** The placeholder and inline-ignore counts in the summary and in JSON output can be higher than before on a file with such assignments.
 
 ## [1.16.0] - 2026-12-30
 
@@ -80,6 +95,7 @@ entries below say what to do for each change.
 - A scan started in a subdirectory uses only the repository a `.git` entry names. A directory of ordinary files that git would accept as a repository (`HEAD` with `refs` or `commondir`) is now refused with exit 2 and its path, in every mode and in the Action.
 - With `--trust-base`, a file added on the head whose path is spelled like the base read made the run stop with a false parse error (exit 2). The base's config and baseline are now read by object id, and a file git lists but cannot read stops the run with a message that says so.
 - `fingerprint.cap_exceeded` no longer counts a file whose finding a baseline entry in the old plain SHA-256 `file_digest` form suppressed (issue 284). Such an entry needs no slow digest, yet past the derivation cap its file was counted in `file_digests` as one that got none. The number is now the files a baseline entry needed a digest of and did not get one for, and the diagnostic and the text line say so. A finding that an old-form entry still suppresses does not by itself count its file; an old-form entry whose file has changed since suppresses nothing, and past the cap its file is still counted. The old form is also compared first, so a file whose findings are all matched in that form costs one read and two fast hashes of its bytes, however many findings it has, and no slow derivation; it still takes its place in the 10,000 per run. Findings, severities, fingerprints, what a baseline suppresses and exit codes are unchanged.
+- Scans are faster on files with very long lines and on large Python and documentation files. Findings, severities and exit codes are unchanged.
 
 ## [1.15.5] - 2026-12-22
 

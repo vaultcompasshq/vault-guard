@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.16.x  | :white_check_mark: |
-| < 1.16  | :x:                |
+| 1.17.x  | :white_check_mark: |
+| < 1.17  | :x:                |
 
 The latest published minor is supported; earlier minors are not patched.
 See [docs/release/stability-policy.md](./docs/release/stability-policy.md)
