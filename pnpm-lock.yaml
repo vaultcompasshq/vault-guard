@@ -100,8 +100,8 @@ importers:
   packages/core:
     dependencies:
       ignore:
-        specifier: ^7.0.17
-        version: 7.0.17
+        specifier: ^7.0.18
+        version: 7.0.19
     devDependencies:
       '@types/jest':
         specifier: ^30.0.0
@@ -1755,8 +1755,8 @@ packages:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
     engines: {node: '>= 4'}
 
-  ignore@7.0.17:
-    resolution: {integrity: sha512-0c3zcBRlWmcKhcIQWckzkYncJRv5HHB8O32wO/FcWL8DDXWDJgiEF6SX9ThbTv5h/eZ+xJK+VvDjjQ+cQJhp3Q==}
+  ignore@7.0.19:
+    resolution: {integrity: sha512-dCpERGuqnM2t8mqY1DeOi3McgAs3IgQvh/VR26Zlh6MAxw8xjhTt3P07W4jSxHltgraoTQ7cGosQpGmvB6by3A==}
     engines: {node: '>= 4'}
 
   import-local@3.2.0:
@@ -3486,7 +3486,7 @@ snapshots:
       '@typescript-eslint/utils': 8.75.0(eslint@10.16.0)(typescript@5.9.3)
       '@typescript-eslint/visitor-keys': 8.75.0
       eslint: 10.16.0
-      ignore: 7.0.17
+      ignore: 7.0.19
       natural-compare: 1.4.0
       ts-api-utils: 2.5.0(typescript@5.9.3)
       typescript: 5.9.3
@@ -3682,7 +3682,7 @@ snapshots:
 
   '@vaultcompass/vault-guard-core@1.17.1':
     dependencies:
-      ignore: 7.0.17
+      ignore: 7.0.19
 
   '@vaultcompass/vault-guard-telemetry@1.17.1':
     dependencies:
@@ -4300,7 +4300,7 @@ snapshots:
 
   ignore@5.3.2: {}
 
-  ignore@7.0.17: {}
+  ignore@7.0.19: {}
 
   import-local@3.2.0:
     dependencies:
