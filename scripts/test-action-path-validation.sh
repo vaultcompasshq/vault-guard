@@ -209,12 +209,12 @@ assert_version_bad "1.7.00"
 # one.
 #
 # TAG_SCANNER is a SEPARATE constant from MIN_* on purpose, in this file as in
-# action.yml. Different numbers today (1.16.0 and 1.17.0), and different
+# action.yml. Different numbers today (1.16.0 and 1.17.1), and different
 # meanings: MIN_* is compatibility, the oldest scanner this tag can be run
 # with, and TAG_SCANNER is the tested scanner this tag ships.
 TAG_SCANNER_MAJOR=1
 TAG_SCANNER_MINOR=17
-TAG_SCANNER_PATCH=0
+TAG_SCANNER_PATCH=1
 
 # Guard: every CONSTANT copied into this file still equals the one in
 # action.yml, and is assigned there exactly once. A copy that drifts asserts the
@@ -320,11 +320,11 @@ assert_pr_version_bad() {
   fi
 }
 
-# The scanner this tag ships, and anything above it. 1.17.0 is the version
-# this tag accepts; 1.17.1 and 1.18.0 are forward pins on the patch and
+# The scanner this tag ships, and anything above it. 1.17.1 is the version
+# this tag accepts; 1.17.2 and 1.18.0 are forward pins on the patch and
 # minor arms.
-assert_pr_version_ok "1.17.0"
 assert_pr_version_ok "1.17.1"
+assert_pr_version_ok "1.17.2"
 assert_pr_version_ok "1.18.0"
 assert_pr_version_ok "1.100.0"
 assert_pr_version_ok "2.0.0"
@@ -333,14 +333,15 @@ assert_pr_version_ok "10.20.30"
 # Backward, and the shapes the first check already refuses. Every published
 # scanner from 1.7.0 to 1.15.5 is below the flag floor (1.16.0), so each is
 # refused by the first check before the pull-request gate is asked, here as on
-# a push. 1.16.0 clears the floor and is below the tag scanner (1.17.0), so the
+# a push. 1.16.0 clears the floor and is below the tag scanner (1.17.1), so the
 # pull-request gate is what refuses it (the minor arm: same major, lower
-# minor), and 1.16.1 the same. `1.9.1` sorts above `1.10.0` and `1.17.0` as text
-# and must still be refused numerically. The tag scanner's patch is 0, so no
-# version sits at the same major.minor below it; the patch arm is driven
+# minor), and 1.16.1 the same. 1.17.0 is refused there too (the patch arm: same
+# major and minor, lower patch). `1.9.1` sorts above `1.10.0` and `1.17.1` as
+# text and must still be refused numerically. The patch arm is also driven
 # against a raised patch below.
 assert_pr_version_bad "1.16.0"
 assert_pr_version_bad "1.16.1"
+assert_pr_version_bad "1.17.0"
 assert_pr_version_bad "1.13.3"
 assert_pr_version_bad "1.13.4"
 assert_pr_version_bad "1.13.5"
@@ -390,7 +391,7 @@ if ! version_at_least "1.100.0" 1 18 0; then
 fi
 
 # The same-minor-lower-patch arm, against a tag scanner whose patch is raised
-# by 2 (the shipped patch is 0, so the shipped constants cannot reach it).
+# by 2, so that it is reached whatever patch the shipped scanner carries.
 if version_at_least "${TAG_SCANNER_MAJOR}.${TAG_SCANNER_MINOR}.$(( TAG_SCANNER_PATCH + 1 ))" \
   "${TAG_SCANNER_MAJOR}" "${TAG_SCANNER_MINOR}" "$(( TAG_SCANNER_PATCH + 2 ))"; then
   printf 'a version one patch below a raised tag scanner was accepted on a pull request\n' >&2
@@ -415,7 +416,7 @@ fi
 # as a version, so a textual compare refuses the forward pin this rule
 # deliberately leaves open, and this check goes red.
 #
-# The tag scanner is advanced one minor, to 1.18.0, in a COPY of action.yml, the same move
+# The tag scanner is advanced one minor, to 1.18.1, in a COPY of action.yml, the same move
 # the jest suite makes with its `future` script, so the check does not depend on
 # whether the flag floor and the shipped tag scanner are the same number, which
 # they are at some releases. The substitution is asserted

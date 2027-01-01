@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.1] - 2026-12-31
+
+A patch release that corrects a message. 1.17.0 still reads baseline entries in
+the old forms, but its `Baseline outdated:` line and its `baseline.outdated`
+diagnostic said such entries are honoured throughout 1.16.x and dropped no
+earlier than 1.17.0. They are honoured throughout 1.17.x and dropped no earlier
+than 1.18.0, and the message now says so. Which findings are reported, what a
+baseline suppresses, severities and exit codes are unchanged. On a pull request
+the Action refuses a `version` input below 1.17.1, the scanner this tag ships;
+the oldest scanner it runs on any other event is still 1.16.0.
+
+### Fixed
+
+- The `Baseline outdated:` line and the `baseline.outdated` diagnostic give the right window for baseline entries in the old forms (`vg-fp-v2` content keys and the plain SHA-256 `file_digest`): honoured throughout 1.17.x and dropped no earlier than 1.18.0. 1.17.0 printed 1.16.x and 1.17.0, the window the 1.16.0 notes gave. README.md and `docs/release/stability-policy.md` give the new window too. To move a baseline to the new forms, run `vault-guard baseline --write` from the repository root and commit the file through review, once every runner that reads it is on a release that reads them.
+
+### Changed
+
+- The Action examples in README.md and docs/GITHUB_ACTION.md pin the v1.17.0 commit; they pinned v1.15.5. The CI gate pin moves to conductor 1.6.0 and vault-guard 1.17.0, and the development dependencies to conductor 1.6.0, intent-guard 1.15.0 and vault-guard 1.17.0. One timing test is measured again before it fails. None of this changes the published packages.
+
 ## [1.17.0] - 2026-12-30
 
 A minor release. It changes what two sets of rules report, and one of the
