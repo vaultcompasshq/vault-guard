@@ -54,8 +54,8 @@ importers:
         specifier: 1.15.0
         version: 1.15.0
       '@vaultcompass/vault-guard':
-        specifier: 1.17.0
-        version: 1.17.0
+        specifier: 1.17.1
+        version: 1.17.1
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -1197,16 +1197,16 @@ packages:
     resolution: {integrity: sha512-Ojpr6e4ic8+Wd8prvbVJEsOOQvnBADMGkobMHLNJVoEkbhZw6SEjB3R/dNAzYC99ngQwoZWcSYVoIgl1N6XZrw==}
     hasBin: true
 
-  '@vaultcompass/vault-guard-core@1.17.0':
-    resolution: {integrity: sha512-2JXp6AF3mkdyEJ1ZtCbitf6Kj0d4xA7c9E5oGPd0SGn6BCdTYKcslC0+p2d9bovb6kaRCv0AqtaqAKGpfwnL1w==}
+  '@vaultcompass/vault-guard-core@1.17.1':
+    resolution: {integrity: sha512-PCzx39D+EhRqIxXWnoi8OgCB0XU/THKLV7BmaFFbFhXCu6AzZpHT1dFwUo41UN+EvzqUYd3CvxjPesVoe3SAJw==}
     engines: {node: '>=22.0.0', npm: '>=9.0.0', pnpm: '>=9.0.0'}
 
-  '@vaultcompass/vault-guard-telemetry@1.17.0':
-    resolution: {integrity: sha512-I2VG8TcUOEy/cHdJa5ALmSbBh+2g/pzvK4k0zObyCRduoWV64KzH37CDRjVmesaRyYITcm387rey3gQXJTLS0w==}
+  '@vaultcompass/vault-guard-telemetry@1.17.1':
+    resolution: {integrity: sha512-a5xlfIBSgNfVKpq4mF9cP0Wqpnh+q8pvZ5t3QaIPf6tlJr73uKs6omOD0TPFPPX4GtYPuBs6jMB8nZRPLL7x/g==}
     engines: {node: '>=22.0.0', npm: '>=9.0.0', pnpm: '>=9.0.0'}
 
-  '@vaultcompass/vault-guard@1.17.0':
-    resolution: {integrity: sha512-N80tLr0wOrKNXyYhLbh/m3W4ok+9jCECQgXeQKwV7q0YX3sNqfSZDDceRiThaQsoAQ4rzBp77XqJQPcqvqrPNQ==}
+  '@vaultcompass/vault-guard@1.17.1':
+    resolution: {integrity: sha512-fjy5OjIWt88tx52nFUKW9qEg9haaUqb1GoFsbOr4drJ3NGLczQCQMRspWT84FnUefCMRnVsdhlHXmrv7gMS0vw==}
     engines: {node: '>=22.0.0', npm: '>=9.0.0', pnpm: '>=9.0.0'}
     hasBin: true
 
@@ -3680,20 +3680,20 @@ snapshots:
     dependencies:
       '@vaultcompass/intent-guard-skill': 1.15.0
 
-  '@vaultcompass/vault-guard-core@1.17.0':
+  '@vaultcompass/vault-guard-core@1.17.1':
     dependencies:
       ignore: 7.0.17
 
-  '@vaultcompass/vault-guard-telemetry@1.17.0':
+  '@vaultcompass/vault-guard-telemetry@1.17.1':
     dependencies:
-      '@vaultcompass/vault-guard-core': 1.17.0
+      '@vaultcompass/vault-guard-core': 1.17.1
     optionalDependencies:
       better-sqlite3: 13.2.0
 
-  '@vaultcompass/vault-guard@1.17.0':
+  '@vaultcompass/vault-guard@1.17.1':
     dependencies:
-      '@vaultcompass/vault-guard-core': 1.17.0
-      '@vaultcompass/vault-guard-telemetry': 1.17.0
+      '@vaultcompass/vault-guard-core': 1.17.1
+      '@vaultcompass/vault-guard-telemetry': 1.17.1
       chalk: 4.1.2
       commander: 12.1.0
 

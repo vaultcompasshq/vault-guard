@@ -285,7 +285,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: vaultcompasshq/vault-guard@c483c66945d652e9b12761fb4e58d6205be3b3fa # v1.17.0
+      - uses: vaultcompasshq/vault-guard@7eea82d93e7801bde6f1e5d14407fe0222a7dcb8 # v1.17.1
         with:
           format: sarif
 ```
@@ -317,7 +317,7 @@ not a clean scan and must not be reported as findings either.
 
 ```yaml
 - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-- uses: vaultcompasshq/vault-guard@c483c66945d652e9b12761fb4e58d6205be3b3fa # v1.17.0
+- uses: vaultcompasshq/vault-guard@7eea82d93e7801bde6f1e5d14407fe0222a7dcb8 # v1.17.1
   id: vg
   with:
     format: text
@@ -373,7 +373,7 @@ of its own:
       # the step fails with a 403 that says nothing about the scan.
       security-events: write
     steps:
-      - uses: vaultcompasshq/vault-guard@c483c66945d652e9b12761fb4e58d6205be3b3fa # v1.17.0
+      - uses: vaultcompasshq/vault-guard@7eea82d93e7801bde6f1e5d14407fe0222a7dcb8 # v1.17.1
         id: vg
         with:
           format: sarif
