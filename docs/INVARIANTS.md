@@ -319,7 +319,7 @@ accepted whatever its rules turn out to be.
 Four properties, each load-bearing:
 
 - `VG_TAG_SCANNER_*` is a SEPARATE constant from `VG_MIN_*`. They hold different
-  numbers today (`VG_MIN` is 1.16.0 and `VG_TAG_SCANNER` is 1.17.0 in
+  numbers today (`VG_MIN` is 1.16.0 and `VG_TAG_SCANNER` is 1.17.1 in
   `action.yml`; both were 1.7.0 when this entry was written and both were 1.16.0
   at 1.16.0, and the claim that they stay equal is false) and mean
   different things: the floor is the oldest scanner this tag can be run with,
@@ -373,10 +373,10 @@ else.
   safety: a push to an UNPROTECTED feature branch runs that branch's own
   workflow file, written by the same author, with `GITHUB_BASE_REF` empty, so it
   is as author-controlled as a pull request and the rule does not cover it.
-- It costs consumers something now. The tag scanner is 1.17.0 and older
-  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3, 1.15.4, 1.15.5 or 1.16.0 is refused on
+- It costs consumers something now. The tag scanner is 1.17.1 and older
+  versions are published, so a `version:` input of 1.7.x, 1.8.x, 1.9.x, 1.10.0, 1.11.0, 1.12.0, 1.12.1, 1.13.0, 1.13.1, 1.13.2, 1.13.3, 1.13.4, 1.13.5, 1.13.6, 1.14.0, 1.15.0, 1.15.1, 1.15.2, 1.15.3, 1.15.4, 1.15.5, 1.16.0 or 1.17.0 is refused on
   every pull request (and, per the fork bullet above, on forks too). With the
-  flag floor at 1.16.0, each of them but 1.16.0 itself is refused on every other
+  flag floor at 1.16.0, each of them but 1.16.0 and 1.17.0 is refused on every other
   event too, by the floor and with its message. The entry once said it cost nothing;
   that stopped being true when 1.8.0 shipped.
 
@@ -388,13 +388,14 @@ copy is a synthetic future, not the file as shipped. The unmodified file is
 covered by two cases. `refuses every published scanner below the flag floor, on
 a push and on a pull request, against the file as shipped` runs 1.7.0 through
 1.15.5 on both events, and the flag floor answers for every one of them.
-`refuses a 1.16.0 pin on a pull request and takes it on a push, against the file
-as shipped` pins today's real gap between the two floors: 1.16.0 is the one
-published version in it. The shipped tag scanner's patch is 0, so the
-same-minor-lower-patch arm has no published version to refuse; the case
-`refuses a pull request pinned to a lower patch at the same major.minor` drives
-it on a copy with the patch constant raised by 2, asserting the replacement
-matched. Plus a drift case tying
+`refuses a 1.16.0 or 1.17.0 pin on a pull request and takes it on a push,
+against the file as shipped` pins today's real gap between the two floors: those
+are the two published versions in it, and 1.17.0 against 1.17.1 is the
+same-minor-lower-patch arm. The case
+`refuses a pull request pinned to a lower patch at the same major.minor`,
+written when the shipped patch was 0 and that arm had no published version to
+refuse, drives it on a copy with the patch constant raised by 2, asserting the
+replacement matched. Plus a drift case tying
 `VG_TAG_SCANNER_*`, the `version` input's default and
 `packages/cli/package.json` to one number, a case proving the flag floor answers
 first for a version below BOTH, and the bash 3.2 mirror in
